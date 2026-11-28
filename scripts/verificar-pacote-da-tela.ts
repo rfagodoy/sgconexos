@@ -19,6 +19,7 @@
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { posicaoDoTrechoComHash } from "../src/lib/verificacao/trecho-por-hash";
 
 const PASTA = join(process.cwd(), "dist", "client", "assets");
 if (!existsSync(PASTA)) {
@@ -34,12 +35,23 @@ const SINAIS: Array<[string, RegExp]> = [
   ["DELETE", /\bdelete\s+(top\s*\(\d+\)\s+)?from\s+[a-z_]{3,}\b/i],
   ["driver do banco", /\b(tedious|mssql\/lib|ConnectionPool)\b/],
   ["senha do banco", /SQLSERVER_PASSWORD/],
-  // 1.4.28, depois do achado do analista do cliente no QAS (1.4.21): a senha
-  // inicial do admin e o hash dela não podem chegar ao navegador.
-  ["senha inicial do admin", /admin123/i],
+  // 1.4.28, depois do achado do analista do cliente no QAS (1.4.21): o hash da
+  // senha inicial do admin não pode chegar ao navegador. A senha em si é
+  // procurada mais abaixo, pelo SHA-256 (`SENHA_INICIAL`).
   ["hash bcrypt", /\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}/],
   ["chave de segredos", /SG_CHAVE_SEGREDOS|SMTP_PASS/],
 ];
+
+/**
+ * A senha inicial do admin também não pode chegar ao navegador, mas não fica
+ * escrita aqui (1.4.34): no repositório ela existe só como hash. Guarda-se o
+ * tamanho e o SHA-256, em minúsculas, do começo dela, e cada trecho do pacote
+ * desse tamanho é resumido e comparado.
+ */
+const SENHA_INICIAL = {
+  tamanho: 8,
+  sha256: "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9",
+};
 
 const achados: string[] = [];
 let total = 0;
@@ -53,6 +65,9 @@ for (const nome of readdirSync(PASTA)) {
     if (achado)
       achados.push(`  • ${nome}: ${rotulo} — "${achado[0].replace(/\s+/g, " ").slice(0, 70)}"`);
   }
+  const posicao = posicaoDoTrechoComHash(texto, SENHA_INICIAL.tamanho, SENHA_INICIAL.sha256);
+  // Mostra onde está, e não o trecho: a saída do CI não deve repetir a senha.
+  if (posicao >= 0) achados.push(`  • ${nome}: senha inicial do admin — na posição ${posicao}`);
 }
 
 if (achados.length) {

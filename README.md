@@ -78,7 +78,7 @@ npx tsx --env-file=.env scripts/verificar-campos-sem-volta.ts
 npx tsx --env-file=.env scripts/verificar-colunas-usuario.ts
 ```
 
-Há mais de vinte scripts `verificar-*` em `scripts/`, um por assunto delicado.
+Os scripts `verificar-*` em `scripts/` cobrem, cada um, um assunto delicado.
 Cada um explica no cabeçalho o que garante e por quê.
 
 ## Documentação

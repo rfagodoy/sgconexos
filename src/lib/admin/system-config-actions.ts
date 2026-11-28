@@ -176,7 +176,10 @@ export const saveSmtpConfig = createServerFn({ method: "POST" })
 
     // Upsert por id: atualiza; se nenhuma linha foi afetada, insere.
     // `value` é NVARCHAR(MAX) → JSON serializado da config SMTP.
-    const { proteger } = await import("@/lib/segredos");
+    const { proteger, faltaChaveParaGuardar } = await import("@/lib/segredos");
+    // Sem chave no servidor, senha nova não é gravada em texto puro (1.4.34).
+    const semChave = faltaChaveParaGuardar(data.pass);
+    if (semChave) recusar(400, semChave);
     const value = JSON.stringify({ ...finalData, pass: proteger(finalData.pass) });
     const updatedAt = new Date();
     await comHistorico(

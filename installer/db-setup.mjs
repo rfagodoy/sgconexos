@@ -170,7 +170,8 @@ function carregarCredenciaisDeSetup() {
  *
  * Nunca substitui uma chave que ja existe: os segredos gravados so abrem com
  * a chave que os cifrou. Falhar aqui nao interrompe a instalacao: sem chave, o
- * sistema continua gravando os segredos como antes.
+ * sistema sobe e le o que ja esta gravado, mas recusa guardar segredo novo
+ * (1.4.34), dizendo na tela que falta a chave.
  */
 function garantirChaveDosSegredos(arquivoEnv = join(aqui, ".env")) {
   try {
@@ -196,7 +197,7 @@ function garantirChaveDosSegredos(arquivoEnv = join(aqui, ".env")) {
     return "gerada";
   } catch (erro) {
     console.log(
-      `· chave dos segredos NAO gerada (${erro?.message || erro}); o sistema segue sem cifrar`,
+      `· chave dos segredos NAO gerada (${erro?.message || erro}); o sistema recusara guardar segredo novo ate a chave existir`,
     );
     return "falhou";
   }

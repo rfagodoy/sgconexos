@@ -68,7 +68,7 @@ async function exigirSessaoAntesDaEntrada(meta: { name: string; filename: string
 /**
  * Registro central de erros de server function (1.2, issue #31).
  *
- * Passa por TODAS as 135, então nenhuma precisa lembrar de registrar a própria
+ * Passa por TODAS elas, então nenhuma precisa lembrar de registrar a própria
  * falha. Só registra o inesperado (ver `erroEsperado`) e devolve o erro intacto:
  * a tela continua recebendo a mesma mensagem de antes. Os imports são
  * dinâmicos porque este arquivo também vai para o navegador, e o registro

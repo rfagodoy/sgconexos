@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { estaCifrado, haChaveDeSegredos, proteger, revelar } from "./segredos";
+import {
+  estaCifrado,
+  faltaChaveParaGuardar,
+  haChaveDeSegredos,
+  proteger,
+  revelar,
+} from "./segredos";
 
 const CHAVE_A = "a".repeat(64);
 const CHAVE_B = "b".repeat(64);
@@ -45,6 +51,22 @@ describe("segredos cifrados no banco (1.4.23)", () => {
     const aviso = vi.fn();
     expect(revelar(cifrado, aviso)).toBe("");
     expect(aviso).toHaveBeenCalledOnce();
+  });
+
+  it("segredo novo sem chave é recusado, com a frase que diz o que falta (1.4.34)", () => {
+    expect(faltaChaveParaGuardar("segredo-novo")).toBeNull();
+    delete process.env.SG_CHAVE_SEGREDOS;
+    expect(faltaChaveParaGuardar("segredo-novo")).toContain("SG_CHAVE_SEGREDOS");
+    process.env.SG_CHAVE_SEGREDOS = "curta";
+    expect(faltaChaveParaGuardar("segredo-novo")).toContain("SG_CHAVE_SEGREDOS");
+  });
+
+  it("em branco não é segredo novo: sem chave, manter o gravado não é recusado", () => {
+    delete process.env.SG_CHAVE_SEGREDOS;
+    expect(faltaChaveParaGuardar("")).toBeNull();
+    expect(faltaChaveParaGuardar("   ")).toBeNull();
+    expect(faltaChaveParaGuardar(null)).toBeNull();
+    expect(faltaChaveParaGuardar(undefined)).toBeNull();
   });
 
   it("chave inválida conta como sem chave", () => {
