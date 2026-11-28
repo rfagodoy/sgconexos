@@ -206,6 +206,15 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
       agora,
     ]);
   }
+  // O mapa do que a carga CRIA é gravado ANTES da inclusão (1.4.33). Até a
+  // 1.4.32 vinha depois: uma queda entre os dois deixava registros criados
+  // que o desfazer não reconhecia como da carga. Mapa de um registro que não
+  // chegou a entrar é inofensivo — o desfazer só não acha o que apagar.
+  await gravarMapa(
+    importId,
+    "pessoaNova",
+    pessoasNovas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
+  );
   const autor = await autorDaCarga(importId);
   for (let i = 0; i < pessoasNovas.length; i += 20_000) {
     const bloco = pessoasNovas.slice(i, i + 20_000);
@@ -620,6 +629,14 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
     agora,
     agora,
   ]);
+  // Só os CRIADOS — os mapas por linha apontam também para contratos que já
+  // existiam, então não servem para desfazer a importação. Gravado ANTES da
+  // inclusão (1.4.33): ver a nota das pessoas, acima.
+  await gravarMapa(
+    importId,
+    "contratoNovo",
+    novos.map((contrato) => [contrato.id, contrato.id] as [string, string]),
+  );
   for (let i = 0; i < linhasContrato.length; i += 10_000) {
     await bulkInsertRows("contratos", COLS_CONTRATO, linhasContrato.slice(i, i + 10_000));
   }
@@ -643,18 +660,6 @@ export async function aplicarContratos(importId: string): Promise<ResultadoContr
   // licenciamento, na etapa de produtos, que lê o mapa direto.
   await gravarMapa(importId, "contratoSaPorLinha", porLinhaSa);
   await gravarMapa(importId, "contratoVendaPorLinha", porLinhaVenda);
-  // Só os CRIADOS — os mapas por linha apontam também para contratos que já
-  // existiam, então não servem para desfazer a importação.
-  await gravarMapa(
-    importId,
-    "contratoNovo",
-    novos.map((contrato) => [contrato.id, contrato.id] as [string, string]),
-  );
-  await gravarMapa(
-    importId,
-    "pessoaNova",
-    pessoasNovas.map((linha) => [String(linha[0]), String(linha[0])] as [string, string]),
-  );
   const linhasComContratoSa = await execute(
     `update l set l.r_contrato_sa_id = m.valor
        from conexos_import_linhas l

@@ -1,18 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
   LIMITES_PREFERENCIA,
+  LIMITES_TEXTO,
   LIMITES_VISAO,
   PERMISSAO_ADMIN,
   RECUSA_INATIVAR_A_SI,
   RECUSA_PROPRIO_PERFIL,
   RECUSA_PROPRIO_PERFIL_PERMISSAO,
   RECUSA_ULTIMO_ADMIN,
+  aceitaEmailDoProvedor,
   administradoresAtivos,
   bytesDoTexto,
   conferirMudancaDePerfil,
   conferirMudancaDeUsuario,
   conferirPermissoes,
+  perfilPeloSso,
   permissoesDaoAdmin,
+  temTodasAsPermissoes,
 } from "./regras-administracao";
 
 // Dois perfis: "adm" dá acesso à Administração, "op" não.
@@ -179,5 +183,89 @@ describe("limites", () => {
     expect(LIMITES_VISAO.configBytes).toBeGreaterThan(4_800 * 50);
     expect(LIMITES_PREFERENCIA.valorBytes).toBeGreaterThan(5_813 * 20);
     expect(LIMITES_PREFERENCIA.chavesPorUsuario).toBeGreaterThan(9 * 10);
+  });
+});
+
+// ─── Dois perfis e o login pela conta da empresa (1.4.33) ────────────────────
+
+describe("perfilPeloSso (1.4.33, S1)", () => {
+  const mapeamentos = [
+    { grupo: "GRP-Admins", perfilId: "adm" },
+    { grupo: "grp-operadores", perfilId: "op" },
+  ];
+
+  it("no grupo mapeado: o perfil do grupo, sem diferença de caixa nem de espaços", () => {
+    expect(
+      perfilPeloSso({ grupos: ["grp-admins"], mapeamentos, perfilDoCadastro: "leitor" }),
+    ).toEqual({ perfilId: "adm", peloGrupo: true });
+    expect(
+      perfilPeloSso({ grupos: [" GRP-OPERADORES "], mapeamentos, perfilDoCadastro: "leitor" }),
+    ).toEqual({ perfilId: "op", peloGrupo: true });
+  });
+
+  it("em dois grupos mapeados: vence o primeiro da LISTA de mapeamentos", () => {
+    expect(
+      perfilPeloSso({
+        grupos: ["grp-operadores", "grp-admins"],
+        mapeamentos,
+        perfilDoCadastro: "leitor",
+      }).perfilId,
+    ).toBe("adm");
+  });
+
+  it("o cenário da revisão: Maria sai do grupo e volta para o perfil do cadastro", () => {
+    // Primeiro login, no grupo dos administradores.
+    const noGrupo = perfilPeloSso({
+      grupos: ["GRP-Admins"],
+      mapeamentos,
+      perfilDoCadastro: "leitor",
+    });
+    expect(noGrupo.perfilId).toBe("adm");
+    // A TI a tira do grupo. O perfil do cadastro continua "leitor": o login
+    // nunca o trocou. Até a 1.4.32 ele teria virado "adm" no primeiro login.
+    const foraDoGrupo = perfilPeloSso({ grupos: [], mapeamentos, perfilDoCadastro: "leitor" });
+    expect(foraDoGrupo).toEqual({ perfilId: "leitor", peloGrupo: false });
+  });
+
+  it("sem mapeamento nenhum, ou em grupo que não está mapeado: o perfil do cadastro", () => {
+    expect(
+      perfilPeloSso({ grupos: ["grp-admins"], mapeamentos: [], perfilDoCadastro: "leitor" }),
+    ).toEqual({ perfilId: "leitor", peloGrupo: false });
+    expect(
+      perfilPeloSso({ grupos: ["outro-grupo"], mapeamentos, perfilDoCadastro: "leitor" }),
+    ).toEqual({ perfilId: "leitor", peloGrupo: false });
+  });
+});
+
+describe("aceitaEmailDoProvedor (1.4.33, S6)", () => {
+  it("e-mail livre é aceito", () => {
+    expect(aceitaEmailDoProvedor("maria@empresa.com.br", false)).toBe(true);
+  });
+
+  it("e-mail que já é de outro usuário não é gravado", () => {
+    expect(aceitaEmailDoProvedor("maria@empresa.com.br", true)).toBe(false);
+  });
+
+  it("vazio ou maior que a coluna não é gravado", () => {
+    expect(aceitaEmailDoProvedor("", false)).toBe(false);
+    expect(aceitaEmailDoProvedor("   ", false)).toBe(false);
+    expect(aceitaEmailDoProvedor(`${"a".repeat(LIMITES_TEXTO.email)}@x.com`, false)).toBe(false);
+  });
+});
+
+describe("temTodasAsPermissoes (1.4.33, S2)", () => {
+  const todas = [PERMISSAO_ADMIN, "administracao.configuracoes", "conexos.visualizar"];
+
+  it("só quem tem todas", () => {
+    expect(temTodasAsPermissoes(new Set(todas), todas)).toBe(true);
+    expect(temTodasAsPermissoes(new Set([...todas, "aposentada"]), todas)).toBe(true);
+  });
+
+  it("o cenário da revisão: só `configuracoes` não basta", () => {
+    expect(temTodasAsPermissoes(new Set(["administracao.configuracoes"]), todas)).toBe(false);
+    expect(
+      temTodasAsPermissoes(new Set([PERMISSAO_ADMIN, "administracao.configuracoes"]), todas),
+    ).toBe(false);
+    expect(temTodasAsPermissoes(new Set(), todas)).toBe(false);
   });
 });

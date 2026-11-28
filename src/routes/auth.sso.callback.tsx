@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Loader2, ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { destinoInterno, frasePelaRecusaDoProvedor } from "@/lib/auth/sso-config";
 
 /**
  * Endereço de retorno do provedor OIDC.
@@ -32,12 +33,17 @@ function CallbackSso() {
         const params = new URLSearchParams(window.location.search);
 
         // O provedor pode recusar ANTES de qualquer código — consentimento
-        // negado, usuário fora do aplicativo, política condicional. A mensagem
-        // dele é mais útil que qualquer coisa que eu inventasse aqui.
+        // negado, usuário fora do aplicativo, política condicional. O CÓDIGO
+        // dele é o diagnóstico, e aparece.
+        //
+        // O texto livre (`error_description`) não aparece mais (1.4.33, revisão
+        // de 27/11/2026, S8): ele vem da URL, e a URL é escrita por quem montou
+        // o link. Mostrá-lo punha a frase de um estranho ("sua conta foi
+        // bloqueada, ligue para…") numa página com o endereço do sistema. Dele
+        // só se aproveita o código AADSTS/MSIS, que tem formato fixo.
         const erroProvedor = params.get("error");
         if (erroProvedor) {
-          const desc = params.get("error_description") ?? "";
-          setErro(`O provedor recusou o acesso (${erroProvedor}). ${desc}`.trim());
+          setErro(frasePelaRecusaDoProvedor(erroProvedor, params.get("error_description")));
           return;
         }
 
@@ -49,7 +55,11 @@ function CallbackSso() {
         // `assign`, não `navigate`: a sessão nasceu num cookie que o cliente não
         // consegue ler, e uma carga completa é o que faz o app reidratar já
         // autenticado, pelo mesmo caminho de um F5.
-        window.location.assign(destino || "/");
+        //
+        // Só caminho deste site (1.4.33, S4): o servidor já confere, e a página
+        // confere de novo antes de navegar — `assign` com "javascript:…" ou
+        // com outro endereço é exatamente o que não pode acontecer aqui.
+        window.location.assign(destinoInterno(destino));
       } catch (falha) {
         if (!vivo) return;
         setErro(falha instanceof Error ? falha.message : "Não foi possível concluir a entrada.");

@@ -210,7 +210,14 @@ export function CartaoImportacao({
   else vista = "outro";
 
   const minha = !!envio || !!conclusao || !!trava?.minha;
-  const quem = minha ? "Sua importação" : `Importação de ${trava?.porQuem ?? "outro usuário"}`;
+  // Carga sendo DESFEITA (1.4.33): o desfazer segura a trava, e `porQuem` já
+  // traz quem pediu ("Fulano (desfazendo uma carga)").
+  const quem =
+    status === "DESFAZENDO"
+      ? `Importação sendo desfeita por ${(trava?.porQuem ?? "outro usuário").replace(" (desfazendo uma carga)", "")}`
+      : minha
+        ? "Sua importação"
+        : `Importação de ${trava?.porQuem ?? "outro usuário"}`;
   const hora = trava?.desde
     ? new Date(trava.desde).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
     : null;

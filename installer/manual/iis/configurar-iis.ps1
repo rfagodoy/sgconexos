@@ -223,9 +223,31 @@ $msis = @(
      Url = "https://download.microsoft.com/download/E/9/8/E9849D6A-020E-47E4-9FD0-A023E99B54EB/requestRouter_amd64.msi";
      Pagina = "https://www.iis.net/downloads/microsoft/application-request-routing" }
 )
+# Assinatura digital do instalador, conferida ANTES de executa-lo (1.4.33). O
+# .msi roda como Administrador: tem de estar integro (assinatura "Valid", que
+# cobre o arquivo inteiro e a cadeia ate uma raiz em que o Windows confia) e
+# ter sido assinado pela Microsoft, por um certificado emitido pela Microsoft.
+# Ate a 1.4.32 o arquivo baixado (ou achado em -PastaInstaladores) era
+# executado sem conferencia nenhuma. Devolve "" quando esta certo; senao, o
+# motivo.
+function MotivoAssinaturaInvalida([string]$arquivo) {
+  try { $sig = Get-AuthenticodeSignature -FilePath $arquivo -ErrorAction Stop }
+  catch { return "nao foi possivel ler a assinatura digital ($($_.Exception.Message))" }
+  if ($sig.Status -ne "Valid") {
+    return "a assinatura digital nao e valida (situacao: $($sig.Status)). O arquivo pode estar corrompido, incompleto ou ter sido alterado"
+  }
+  $cert = $sig.SignerCertificate
+  if (-not $cert -or $cert.Subject -notmatch "(^|,\s*)O=Microsoft Corporation(,|$)" -or
+      $cert.Issuer -notmatch "(^|,\s*)O=Microsoft Corporation(,|$)") {
+    return "o arquivo nao foi assinado pela Microsoft (assinado por: $($cert.Subject))"
+  }
+  return ""
+}
+
 foreach ($m in $msis) {   # nesta ordem: o ARR exige o URL Rewrite
   if (SecaoExiste $m.Secao) { Ok "$($m.Nome) instalado"; continue }
   $msi = $null
+  $baixado = $false
   if ($PastaInstaladores) {
     $msi = Get-ChildItem $PastaInstaladores -Filter "*.msi" |
            Where-Object { $_.Name -like ($m.Arquivo -replace "_en-US", "*" -replace "_amd64", "*") } |
@@ -242,7 +264,18 @@ foreach ($m in $msis) {   # nesta ordem: o ARR exige o URL Rewrite
               "Baixe o instalador em $($m.Pagina), copie para uma pasta do servidor e rode de novo com`n" +
               "  -PastaInstaladores <pasta>")
     }
+    $baixado = $true
   }
+  $motivo = MotivoAssinaturaInvalida $msi
+  if ($motivo) {
+    # O baixado que nao passou nao fica no disco para ser executado por engano.
+    if ($baixado) { Remove-Item $msi -Force -ErrorAction SilentlyContinue }
+    Falhar ("O instalador do $($m.Nome) NAO foi executado: $motivo.`n" +
+            "  arquivo: $msi`n" +
+            "Baixe-o de novo da pagina oficial ($($m.Pagina)), copie para uma pasta do servidor e rode com`n" +
+            "  -PastaInstaladores <pasta>")
+  }
+  Ok "assinatura digital do instalador conferida (Microsoft Corporation)"
   Info "instalando $($m.Nome)..."
   $p = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -Wait -PassThru
   if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Falhar "A instalacao do $($m.Nome) falhou (codigo $($p.ExitCode))." }

@@ -181,20 +181,28 @@ export const updateProfileAction = createServerFn({ method: "POST" })
       const atual = estado.perfis.get(data.id);
       if (!atual) recusar(404, "Perfil não encontrado.");
       if (atual.sistema) recusar(403, RECUSA_PERFIL_SISTEMA);
-      const perfilAutor =
-        estado.usuarios.find((usuario) => usuario.id === sessao.userId)?.perfilId ?? "";
+      const eu = estado.usuarios.find((usuario) => usuario.id === sessao.userId);
+      const perfilAutor = eu?.perfilId ?? "";
+      // O perfil DO CADASTRO do autor também é "o próprio perfil" (revisão da
+      // 1.4.33): quem é administrador pelo grupo do AD acrescentava permissões
+      // ao perfil do cadastro dele e as mantinha depois de sair do grupo.
+      const proprioParaConcessao = eu?.perfilBaseId === data.id ? data.id : perfilAutor;
       // Só concede o que tem, e o próprio perfil não ganha permissão (1.4.31):
       // era assim que quem só tinha `acessar` virava administrador completo.
       // Conta só o que ENTRA; tirar continua livre, com as guardas abaixo.
       const recusaConcessao = conferirConcessaoDePerfil({
         autor: sessao.permissoes,
-        perfilAutor,
+        perfilAutor: proprioParaConcessao,
         perfilId: data.id,
         atuais: atual.permissoes,
         novas: permissoes,
         // Perfil em uso com permissões que o autor não tem: editá-lo seria
         // gerir um usuário mais poderoso (revisão da 1.4.31).
-        emUso: estado.usuarios.some((usuario) => usuario.perfilId === data.id),
+        // Em uso também como perfil do cadastro (1.4.33): é para ele que o
+        // usuário volta quando sai do grupo do AD.
+        emUso: estado.usuarios.some(
+          (usuario) => usuario.perfilId === data.id || usuario.perfilBaseId === data.id,
+        ),
       });
       if (recusaConcessao) recusar(403, recusaConcessao);
       // Tirar `administracao.acessar` do perfil: nem do próprio perfil, nem do
@@ -254,17 +262,34 @@ export const deleteProfileAction = createServerFn({ method: "POST" })
     // qualquer forma; aqui devolvemos uma mensagem clara antes de tentar).
     // Perfil sem usuário não conta para a guarda do último administrador:
     // excluí-lo não tira o acesso de ninguém.
+    // Conta os dois usos (1.4.33): o perfil em vigor e o perfil do cadastro,
+    // que também tem FK (migração 054).
     const inUse = await queryOne<{ n: number }>(
-      `SELECT COUNT(*) AS n FROM managed_users WHERE profile_id = @p0`,
+      `SELECT COUNT(*) AS n FROM managed_users WHERE profile_id = @p0 OR perfil_base_id = @p0`,
       [data.id],
     );
     if ((inUse?.n ?? 0) > 0) {
       recusar(
         409,
         `Não é possível excluir: há ${inUse!.n} usuário(s) usando este perfil. ` +
-          "Troque o perfil deles antes (inclusive dos inativos).",
+          "Troque o perfil deles antes (inclusive dos inativos, e o perfil do cadastro de " +
+          "quem está com outro pelo grupo do AD).",
       );
     }
+    // Perfil que um mapeamento de grupo do login pela conta da empresa aponta
+    // (1.4.33): sem ele, a entrada de quem está nesse grupo falharia. O
+    // mapeamento mora na configuração do SSO (JSON), então o banco não barra.
+    const { lerSsoConfig } = await import("@/lib/auth/sso-servidor");
+    const mapeamentos = (await lerSsoConfig()).mapeamentos.filter(
+      (mapeamento) => mapeamento.perfilId === data.id,
+    ).length;
+    if (mapeamentos)
+      recusar(
+        409,
+        "Não é possível excluir: este perfil está em " +
+          `${mapeamentos} mapeamento(s) de grupo do login pela conta da empresa. ` +
+          "Troque o mapeamento em Administração › Configurações antes.",
+      );
     await comHistorico(historicoPerfil(sessao, data.id), (executor) =>
       executor.execute(`DELETE FROM access_profiles WHERE id = @p0`, [data.id]),
     );

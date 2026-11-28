@@ -471,10 +471,22 @@ export function AuditoriaTab() {
                     resultado.contratos ? `${resultado.contratos} contrato(s)` : null,
                     resultado.pessoas ? `${resultado.pessoas} pessoa(s)` : null,
                   ].filter(Boolean);
+                  // O que a carga criou e ficou, por estar em uso por
+                  // outros registros (1.4.33).
+                  const ficaram = [
+                    resultado.mantidos?.produtos ? `${resultado.mantidos.produtos} obra(s)` : null,
+                    resultado.mantidos?.contratos
+                      ? `${resultado.mantidos.contratos} contrato(s)`
+                      : null,
+                    resultado.mantidos?.pessoas ? `${resultado.mantidos.pessoas} pessoa(s)` : null,
+                  ].filter(Boolean);
                   toast.success(
                     `Importação desfeita: ${partes.join(", ") || "nada a remover"}` +
                       (resultado.camposRestaurados
                         ? ` — ${resultado.camposRestaurados} campo(s) restaurado(s)`
+                        : "") +
+                      (ficaram.length
+                        ? `. Ficaram ${ficaram.join(", ")} em uso por outros registros.`
                         : ""),
                     { duration: 12000 },
                   );

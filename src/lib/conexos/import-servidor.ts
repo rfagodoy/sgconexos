@@ -38,8 +38,17 @@ export const TRAVA_MINUTOS = 15;
  */
 export const TRAVA_SEM_FIM = "9999-12-31T00:00:00.000Z";
 
-/** A condição de trava viva. Uma só, e usada em todos os lugares. */
-export const TRAVA_VIVA = `trava_ate is not null and trava_ate > sysdatetimeoffset()`;
+/**
+ * A condição de trava viva. Uma só, e usada em todos os lugares.
+ *
+ * A carga APLICANDO segura o sistema mesmo com o prazo VENCIDO (1.4.33): é a
+ * do roteiro de linha de comando que parou de renovar a trava. Até a varredura
+ * reconhecê-la como interrompida (e devolver a ela a trava sem fim), ninguém
+ * grava nem importa por cima do que ela deixou pela metade. A que um
+ * administrador liberou (`trava_ate` nulo) continua liberada.
+ */
+export const TRAVA_VIVA = `(trava_ate is not null
+    and (trava_ate > sysdatetimeoffset() or status = 'APLICANDO'))`;
 
 /**
  * Retomar a conferência (@p0 = carga, @p1 = login): renova a trava da PRÓPRIA
@@ -52,7 +61,12 @@ export const SQL_RETOMAR_TRAVA = `update conexos_import
   where id = @p0 and usuario = @p1 and status = 'PRONTA'
     and not exists (
         select 1 from conexos_import with (updlock, holdlock)
-         where id <> @p0 and ${TRAVA_VIVA})`;
+         where id <> @p0 and ${TRAVA_VIVA})
+    -- Zerar os dados da carga também segura a importação (1.4.33: o envio já
+    -- conferia; retomar e aplicar, não).
+    and not exists (
+        select 1 from tarefas_avulsas with (updlock, holdlock)
+         where status = N'EXECUTANDO')`;
 
 /**
  * Quem está segurando a trava agora — `{ travada: false }` se ninguém.
@@ -66,17 +80,28 @@ export async function lerTrava(login?: string): Promise<EstadoImportacao> {
     status: string;
     criado_em: Date;
     trava_ate: Date;
+    mensagem: string | null;
   }>(
-    `select top (1) id, usuario, usuario_nome, status, criado_em, trava_ate
+    `select top (1) id, usuario, usuario_nome, status, criado_em, trava_ate, mensagem
        from conexos_import
       where ${TRAVA_VIVA}
       order by criado_em desc`,
   );
   if (!importacao) return { travada: false };
+  // Carga sendo DESFEITA (1.4.33): quem segura o sistema é quem pediu o
+  // desfazer, desde a hora do pedido (gravados por `tomarDesfazer`).
+  const pedido =
+    importacao.status === "DESFAZENDO"
+      ? /^Desfazer pedido por (.+) em (\d{4}-\d{2}-\d{2}T[0-9:.]+Z)$/.exec(
+          importacao.mensagem ?? "",
+        )
+      : null;
   return {
     travada: true,
-    porQuem: importacao.usuario_nome ?? importacao.usuario ?? "outro usuário",
-    desde: new Date(importacao.criado_em).toISOString(),
+    porQuem: pedido
+      ? `${pedido[1]} (desfazendo uma carga)`
+      : (importacao.usuario_nome ?? importacao.usuario ?? "outro usuário"),
+    desde: pedido ? pedido[2] : new Date(importacao.criado_em).toISOString(),
     status: await reconhecerInterrompida(importacao.id, importacao.status),
     importId: importacao.id,
     // Um ano à frente já é, com folga, "não expira": o prazo renovável é de
@@ -106,7 +131,15 @@ export async function lerTrava(login?: string): Promise<EstadoImportacao> {
  * nesses segundos fazia a varredura (`import-recuperacao`) ver APLICANDO sem
  * processo, marcar ERRO_APLICACAO e desfazer a carga antes de ela começar.
  *
- * `false` = a carga não estava PRONTA (ou já é deste processo); nada mudou.
+ * Só toma se nenhuma OUTRA carga estiver viva e os dados não estiverem sendo
+ * zerados (1.4.33). Até a 1.4.32 bastava o status PRONTA: quem deixava a
+ * conferência parada por mais de 15 minutos perdia a trava, outra pessoa
+ * enviava e aplicava a carga dela, e a primeira ainda conseguia clicar em
+ * Importar — duas aplicações ao mesmo tempo, com cadastros duplicados e a
+ * numeração de uma recuando para dentro da faixa da outra.
+ *
+ * `false` = a carga não estava PRONTA, ou outra carga tomou o sistema (ou já é
+ * deste processo); nada mudou.
  * Quem recebe `true` chama `soltarAplicacao` quando a aplicação terminar.
  */
 export async function tomarAplicacao(importId: string): Promise<boolean> {
@@ -116,7 +149,13 @@ export async function tomarAplicacao(importId: string): Promise<boolean> {
     const alteradas = await execute(
       `update conexos_import
           set status = 'APLICANDO', trava_ate = @p1
-        where id = @p0 and status = 'PRONTA'`,
+        where id = @p0 and status = 'PRONTA'
+          and not exists (
+              select 1 from conexos_import with (updlock, holdlock)
+               where id <> @p0 and ${TRAVA_VIVA})
+          and not exists (
+              select 1 from tarefas_avulsas with (updlock, holdlock)
+               where status = N'EXECUTANDO')`,
       [importId, TRAVA_SEM_FIM],
     );
     if (alteradas === 0) aplicacoesEmCurso.delete(importId);
@@ -145,11 +184,33 @@ export async function reconhecerInterrompida(importId: string, status: string): 
   const msg =
     "O processo que aplicava esta carga parou antes de terminar (servidor reiniciado ou " +
     "falha ao registrar o erro).";
+  // Outro PROCESSO pode estar aplicando (1.4.33): o roteiro de linha de comando
+  // (`scripts/importar-planilha.ts`) segura a carga com uma trava de prazo
+  // curto que ele mesmo renova. Enquanto esse prazo está vivo, a carga não é
+  // órfã — até a 1.4.32 o servidor a marcava como interrompida e a desfazia
+  // com o roteiro ainda gravando. Órfã é a que tem a trava sem fim (a do
+  // próprio servidor, que morreu) ou a que deixou o prazo vencer.
   const alteradas = await execute(
-    `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1
-      where id = @p0 and status = 'APLICANDO'`,
-    [importId, msg],
+    `update conexos_import
+        set status = 'ERRO_APLICACAO', mensagem = @p1,
+            -- A trava de prazo curto que venceu vira a sem fim, como a de
+            -- qualquer carga interrompida; a que o administrador liberou
+            -- (nula) continua liberada.
+            trava_ate = case when trava_ate is not null and trava_ate <= sysdatetimeoffset()
+                             then @p2 else trava_ate end
+      where id = @p0 and status = 'APLICANDO'
+        and (trava_ate is null
+             or trava_ate <= sysdatetimeoffset()
+             or trava_ate > dateadd(year, 1, sysdatetimeoffset()))`,
+    [importId, msg, TRAVA_SEM_FIM],
   );
+  if (alteradas === 0) {
+    const atual = await queryOne<{ status: string }>(
+      `select status from conexos_import where id = @p0`,
+      [importId],
+    );
+    return atual?.status ?? status;
+  }
   if (alteradas > 0) {
     await execute(
       `update conexos_audit
@@ -196,6 +257,9 @@ export function textoDaTrava(trava: EstadoImportacao): string {
   const quando = hora ? `, iniciada às ${hora}` : "";
   if (trava.status === "APLICANDO") {
     return `${trava.porQuem} está aplicando uma importação agora${quando}. Aguarde a conclusão.`;
+  }
+  if (trava.status === "DESFAZENDO") {
+    return "Uma importação está sendo desfeita agora. Aguarde a conclusão.";
   }
   if (trava.status === "ERRO_APLICACAO") {
     return (

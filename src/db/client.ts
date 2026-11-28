@@ -334,6 +334,15 @@ export async function withTransaction<R>(
   fn: (tx: {
     query: <T = Record<string, unknown>>(text: string, params?: readonly unknown[]) => Promise<T[]>;
     execute: (text: string, params?: readonly unknown[]) => Promise<number>;
+    /**
+     * Como `queryConjuntos`, dentro da transação (1.4.33): todos os conjuntos
+     * de resultado de um lote de instruções. A atualização em massa da
+     * importação grava o pacote e o rastro dele juntos.
+     */
+    conjuntos: <T = Record<string, unknown>>(
+      text: string,
+      params?: readonly unknown[],
+    ) => Promise<T[][]>;
   }) => Promise<R>,
 ): Promise<R> {
   // Só o BEGIN é repetido: o corpo da transação, se cair, volta inteiro.
@@ -359,8 +368,17 @@ export async function withTransaction<R>(
       ? result.rowsAffected.reduce((total, linhas) => total + linhas, 0)
       : 0;
   };
+  const txConjuntos = async <T = Record<string, unknown>>(
+    text: string,
+    params: readonly unknown[] = [],
+  ): Promise<T[][]> => {
+    const req = new sql.Request(transaction);
+    bindParams(req, params);
+    const result = await rodar<T>(req, text);
+    return (result.recordsets as unknown as T[][]) ?? [];
+  };
   try {
-    const out = await fn({ query: txQuery, execute: txExecute });
+    const out = await fn({ query: txQuery, execute: txExecute, conjuntos: txConjuntos });
     await transaction.commit();
     return out;
   } catch (err) {

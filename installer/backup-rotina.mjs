@@ -168,6 +168,39 @@ function motivo(erro) {
 }
 
 /**
+ * O backup foi recusado porque esta edição não comprime? É o erro 1844
+ * ("BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition").
+ * Como o motivo de todo BACKUP que falha, ele pode vir entre os erros
+ * ANTERIORES ao "BACKUP DATABASE is terminating abnormally", e não só na
+ * mensagem principal, que era a única olhada até a 1.4.32.
+ */
+export function semCompressao(erro) {
+  return [erro, ...(erro?.precedingErrors ?? [])].some(
+    (erroDoDriver) =>
+      erroDoDriver?.number === 1844 || /compression/i.test(String(erroDoDriver?.message)),
+  );
+}
+
+/**
+ * Os arquivos de uma pasta com a data de modificação, para a retenção. O
+ * arquivo que não dá para consultar (apagado no meio da listagem, em uso por
+ * outro programa, sem permissão) fica de fora, em vez de derrubar a rotina:
+ * até a 1.4.32 um único `statSync` que falhasse aqui transformava um backup
+ * bom em "backup falhou" (1.4.33). `ignorados` devolve os nomes pulados.
+ */
+export function listarComData(pasta, ignorados = [], fs = { readdirSync, statSync }) {
+  const arquivos = [];
+  for (const nome of fs.readdirSync(pasta)) {
+    try {
+      arquivos.push({ nome, modificado: fs.statSync(join(pasta, nome)).mtimeMs });
+    } catch {
+      ignorados.push(nome);
+    }
+  }
+  return arquivos;
+}
+
+/**
  * A conferência foi recusada por falta de permissão? É o erro 262 ("CREATE
  * DATABASE permission denied in database 'master'"), que vem antes do
  * "VERIFY DATABASE is terminating abnormally".
@@ -250,8 +283,8 @@ async function main() {
       await pool.request().query(comando(true));
     } catch (erro) {
       // 1844: "BACKUP DATABASE WITH COMPRESSION is not supported on Express Edition".
-      if (!/compression/i.test(String(erro?.message))) throw erro;
-      log("aviso", "backup.sem_compressao", { motivo: erro.message });
+      if (!semCompressao(erro)) throw erro;
+      log("aviso", "backup.sem_compressao", { motivo: motivo(erro) });
       await pool.request().query(comando(false));
     }
     let conferido = true;
@@ -273,19 +306,40 @@ async function main() {
     });
 
     // Retenção — só quando a pasta do SQL Server também é visível daqui.
+    //
+    // A esta altura o backup de hoje JÁ ESTÁ FEITO e registrado. Nada do que
+    // falhar na limpeza (listar a pasta, consultar ou apagar um arquivo) pode
+    // virar "backup falhou": vira aviso no log, e a limpeza tenta de novo na
+    // noite seguinte (1.4.33).
     if (pasta && existsSync(pasta)) {
-      const arquivos = readdirSync(pasta).map((nome) => ({
-        nome,
-        modificado: statSync(join(pasta, nome)).mtimeMs,
-      }));
-      for (const arquivo of vencidos(arquivos, banco, dias)) {
-        unlinkSync(join(pasta, arquivo.nome));
-        log("info", "backup.apagado", { arquivo: arquivo.nome });
-      }
-      // Os de "antes da atualização": ver `antigosDeAtualizacao`.
-      for (const arquivo of antigosDeAtualizacao(arquivos, banco)) {
-        unlinkSync(join(pasta, arquivo.nome));
-        log("info", "backup.apagado", { arquivo: arquivo.nome, tipo: "antes da atualização" });
+      try {
+        const ignorados = [];
+        const arquivos = listarComData(pasta, ignorados);
+        if (ignorados.length)
+          log("aviso", "backup.retencao_arquivo_ignorado", {
+            motivo: "não foi possível consultar a data do arquivo",
+            arquivos: ignorados.slice(0, 20),
+          });
+        const apagar = (arquivo, tipo) => {
+          try {
+            unlinkSync(join(pasta, arquivo.nome));
+            log("info", "backup.apagado", { arquivo: arquivo.nome, ...(tipo ? { tipo } : {}) });
+          } catch (erro) {
+            log("aviso", "backup.retencao_nao_apagou", {
+              arquivo: arquivo.nome,
+              motivo: erro?.message ?? String(erro),
+            });
+          }
+        };
+        for (const arquivo of vencidos(arquivos, banco, dias)) apagar(arquivo);
+        // Os de "antes da atualização": ver `antigosDeAtualizacao`.
+        for (const arquivo of antigosDeAtualizacao(arquivos, banco))
+          apagar(arquivo, "antes da atualização");
+      } catch (erro) {
+        log("aviso", "backup.retencao_falhou", {
+          motivo: erro?.message ?? String(erro),
+          pasta,
+        });
       }
     } else {
       log("aviso", "backup.retencao_pulada", {

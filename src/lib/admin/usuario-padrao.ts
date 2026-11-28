@@ -35,10 +35,11 @@ export async function ensureDefaultAdmin(): Promise<void> {
   const hash = HASH_SENHA_INICIAL_ADMIN;
   const now = new Date();
 
+  // `perfil_base_id` (1.4.33): o perfil do cadastro nasce igual ao em vigor.
   await execute(
     `INSERT INTO managed_users
-       (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
-     VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8, @p9, @p10)`,
+       (id, name, email, login, password_hash, profile_id, perfil_base_id, active, ad_sync, must_change_password, created_at, updated_at)
+     VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p5, @p6, @p7, @p8, @p9, @p10)`,
     [nanoid(), "Administrador", "", "admin", hash, "system-admin", true, false, true, now, now],
   );
 

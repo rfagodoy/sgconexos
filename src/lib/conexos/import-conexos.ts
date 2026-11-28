@@ -672,10 +672,11 @@ export async function aplicarConexos(
     }
 
     if (bloco.length) {
-      await bulkInsertRows("conexos", COLS_CONEXO, bloco);
-      // Rastro do lote gravado ANTES de seguir para o próximo: se a carga cair
-      // no lote seguinte, o desfazer ainda encontra tudo o que já entrou.
+      // O mapa do lote vai ANTES dos conexos dele (1.4.33). Até a 1.4.32 vinha
+      // depois: uma queda entre os dois deixava até 20 mil conexos que o
+      // desfazer não reconhecia como da carga — e por isso recusava desfazer.
       await gravarMapa(importId, "conexoNovo", paresDoLote);
+      await bulkInsertRows("conexos", COLS_CONEXO, bloco);
     }
     await aoProgredir?.(Math.min(inicio + LOTE, alvos.length), alvos.length);
   }

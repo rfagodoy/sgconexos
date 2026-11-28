@@ -58,6 +58,14 @@ if (args[0] === "--desfazer") {
     console.error("informe o importId");
     process.exit(1);
   }
+  // A mesma regra da tela (1.4.33): só a carga mais recente pode ser desfeita.
+  const { cargaPosterior, recusaDeOrdem } = await import("../src/lib/conexos/import-desfazer");
+  const posterior = await cargaPosterior(args[1]);
+  if (posterior) {
+    console.error(recusaDeOrdem(posterior));
+    await (await getPool()).close();
+    process.exit(1);
+  }
   await desfazer(args[1]);
   await (await getPool()).close();
   process.exit(0);
@@ -83,7 +91,8 @@ const tomou = await execute(
           dateadd(minute, 15, sysdatetimeoffset())
     where not exists (
           select 1 from conexos_import with (updlock, holdlock)
-           where trava_ate is not null and trava_ate > sysdatetimeoffset())`,
+           where trava_ate is not null
+             and (trava_ate > sysdatetimeoffset() or status = 'APLICANDO'))`,
   [importId, arquivo.split(/[\\/]/).pop() ?? "carga.xlsx"],
 );
 if (tomou === 0) {
@@ -93,7 +102,8 @@ if (tomou === 0) {
     criado_em: Date;
   }>(
     `select top (1) usuario_nome, status, criado_em from conexos_import
-      where trava_ate is not null and trava_ate > sysdatetimeoffset()
+      where trava_ate is not null
+             and (trava_ate > sysdatetimeoffset() or status = 'APLICANDO')
       order by criado_em desc`,
   );
   console.error(
@@ -151,11 +161,43 @@ if (pf.bloqueios.length) {
 // pelo mesmo motivo do servidor (migracao 016) e por um a mais, proprio daqui:
 // o CLI nao renova nada, e uma carga historica leva dezenas de minutos — com o
 // prazo renovavel de 15 min ele perderia a trava no meio do proprio trabalho.
-await execute(
-  `update conexos_import set status='APLICANDO', trava_ate='9999-12-31T00:00:00.000Z'
-    where id=@p0`,
+//
+// 1.4.33: a trava deste roteiro tem prazo CURTO, renovado por ele a cada
+// minuto, e nao mais o prazo que nao expira. O servidor trata como
+// interrompida a carga APLICANDO que nao e dele e tem a trava sem fim (a do
+// servidor que morreu): com o servico no ar, ele desfazia a carga com este
+// roteiro ainda gravando. Com o prazo curto vivo, o servidor sabe que outro
+// processo esta aplicando; se o roteiro morrer, o prazo vence e ai sim a
+// varredura desfaz o que entrou.
+const SQL_PULSO = `update conexos_import
+    set trava_ate = dateadd(minute, 10, sysdatetimeoffset())
+  where id = @p0 and status = 'APLICANDO'`;
+const tomouParaAplicar = await execute(
+  `update conexos_import
+      set status='APLICANDO', trava_ate = dateadd(minute, 10, sysdatetimeoffset())
+    where id=@p0
+      and not exists (
+          select 1 from conexos_import with (updlock, holdlock)
+           where id <> @p0 and trava_ate is not null
+             and (trava_ate > sysdatetimeoffset() or status = 'APLICANDO'))
+      and not exists (
+          select 1 from tarefas_avulsas with (updlock, holdlock)
+           where status = N'EXECUTANDO')`,
   [importId],
 );
+if (tomouParaAplicar === 0) {
+  console.error(
+    "\nERRO: outra importação tomou o sistema (ou os dados da carga estão sendo zerados) " +
+      "enquanto esta era conferida. Nada foi gravado.",
+  );
+  await execute(
+    `update conexos_import set status='ERRO', mensagem=@p1, trava_ate=null where id=@p0`,
+    [importId, "Outra importação tomou o sistema antes de esta ser aplicada."],
+  );
+  process.exit(1);
+}
+const pulso = setInterval(() => void execute(SQL_PULSO, [importId]).catch(() => {}), 60_000);
+pulso.unref();
 
 await atualizarEstatisticasDaCarga("início da aplicação");
 const rl = await etapa("lookups", () => aplicarLookups(importId));
@@ -179,6 +221,7 @@ const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
 // com o valor de antes da carga.
 await etapa("recálculo (calc_*)", () => recalcularPorImportacao(importId));
 clearInterval(amostra);
+clearInterval(pulso);
 
 await execute(`update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`, [
   importId,

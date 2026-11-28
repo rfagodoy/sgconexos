@@ -14,7 +14,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { AccessProfile } from "@/lib/admin/types";
+import { temTodasAsPermissoes } from "@/lib/admin/regras-administracao";
+import { TODAS_PERMISSOES, usePermissions } from "@/lib/auth/permissions";
 import {
+  AVISO_CAMPOS_DO_PROVEDOR,
   SSO_PADRAO,
   LOGIN_EMERGENCIA,
   avisoHttps,
@@ -39,8 +42,15 @@ function Rotulo({ children }: { children: React.ReactNode }) {
  * A tela nunca recebe o `clientSecret` gravado — só se existe ou não. Deixar o
  * campo em branco ao salvar mantém o que está lá; é o caso normal de quem só
  * mudou o rótulo do botão.
+ *
+ * Os campos que dizem quem é o provedor (1.4.33) só ficam abertos para quem tem
+ * todas as permissões do sistema: o servidor recusa a troca vinda de um
+ * administrador menor (ver `CAMPOS_DO_PROVEDOR`), e a tela os desliga com a
+ * explicação, como a tela de perfis faz com as permissões que o autor não tem.
  */
 export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
+  const { all: minhasPermissoes } = usePermissions();
+  const podeProvedor = podeEditar && temTodasAsPermissoes(minhasPermissoes, TODAS_PERMISSOES);
   const [cfg, setCfg] = useState<SsoConfig>({ ...SSO_PADRAO });
   const [temSegredo, setTemSegredo] = useState(false);
   const [perfis, setPerfis] = useState<AccessProfile[]>([]);
@@ -170,10 +180,20 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
         </div>
         <Switch
           checked={cfg.habilitado}
-          disabled={!podeEditar}
+          disabled={!podeProvedor}
           onCheckedChange={(marcado) => set("habilitado", marcado)}
         />
       </div>
+
+      {podeEditar && !podeProvedor && (
+        <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/30 p-3 text-[11px] text-muted-foreground">
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {AVISO_CAMPOS_DO_PROVEDOR} Eles aparecem desligados para você; o texto do botão e os
+            mapeamentos de grupo continuam editáveis.
+          </span>
+        </div>
+      )}
 
       <Separator />
 
@@ -186,7 +206,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Label className="text-xs text-muted-foreground">Tipo</Label>
             <Select
               value={cfg.tipo}
-              disabled={!podeEditar}
+              disabled={!podeProvedor}
               onValueChange={(valor) => set("tipo", valor as TipoProvedorSso)}
             >
               <SelectTrigger>
@@ -204,7 +224,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               <Label className="text-xs text-muted-foreground">Directory (tenant) ID</Label>
               <Input
                 value={cfg.tenantId}
-                disabled={!podeEditar}
+                disabled={!podeProvedor}
                 onChange={(evento) => set("tenantId", evento.target.value)}
                 placeholder="00000000-0000-0000-0000-000000000000"
               />
@@ -214,7 +234,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               <Label className="text-xs text-muted-foreground">Servidor ADFS</Label>
               <Input
                 value={cfg.adfsHost}
-                disabled={!podeEditar}
+                disabled={!podeProvedor}
                 onChange={(evento) => set("adfsHost", evento.target.value)}
                 placeholder="adfs.empresa.com.br"
               />
@@ -227,7 +247,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Label className="text-xs text-muted-foreground">Client ID (ID do aplicativo)</Label>
             <Input
               value={cfg.clientId}
-              disabled={!podeEditar}
+              disabled={!podeProvedor}
               onChange={(evento) => set("clientId", evento.target.value)}
             />
           </div>
@@ -238,7 +258,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Input
               type="password"
               value={cfg.clientSecret}
-              disabled={!podeEditar}
+              disabled={!podeProvedor}
               onChange={(evento) => set("clientSecret", evento.target.value)}
               placeholder={temSegredo ? "Deixe em branco para manter" : "Cole o segredo"}
             />
@@ -266,7 +286,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
           </Label>
           <Input
             value={cfg.urlBase}
-            disabled={!podeEditar}
+            disabled={!podeProvedor}
             onChange={(evento) => set("urlBase", evento.target.value)}
             placeholder="https://conexos.empresa.com.br"
           />
@@ -303,7 +323,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
           <Button
             size="sm"
             variant="outline"
-            disabled={!podeEditar}
+            disabled={!podeProvedor}
             onClick={() =>
               set("mapeamentos", [...cfg.mapeamentos, { grupo: "", perfilId: perfis[0]?.id ?? "" }])
             }
@@ -316,9 +336,10 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             Quem entrar recebe o perfil do <strong>primeiro</strong> grupo que casar, de cima para
-            baixo. Sem nenhum casamento, vale o perfil do cadastro do usuário. No Entra ID o claim
-            de grupos costuma trazer o <strong>GUID</strong> do grupo, não o nome — cole aqui
-            exatamente o que o provedor envia.
+            baixo. Sem nenhum casamento, vale o perfil do cadastro do usuário — quem sai do grupo
+            volta para ele na entrada seguinte. No Entra ID o claim de grupos costuma trazer o{" "}
+            <strong>GUID</strong> do grupo, não o nome — cole aqui exatamente o que o provedor
+            envia.
           </span>
         </div>
 
@@ -333,7 +354,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <div key={i} className="flex items-center gap-2">
               <Input
                 value={mapeamento.grupo}
-                disabled={!podeEditar}
+                disabled={!podeProvedor}
                 placeholder="Nome ou GUID do grupo"
                 className="flex-1"
                 onChange={(evento) => {
@@ -344,7 +365,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               />
               <Select
                 value={mapeamento.perfilId}
-                disabled={!podeEditar}
+                disabled={!podeProvedor}
                 onValueChange={(valor) => {
                   const novos = [...cfg.mapeamentos];
                   novos[i] = { ...novos[i], perfilId: valor };
@@ -365,7 +386,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
               <Button
                 size="icon"
                 variant="ghost"
-                disabled={!podeEditar}
+                disabled={!podeProvedor}
                 className="h-8 w-8 shrink-0 text-destructive hover:text-destructive"
                 onClick={() =>
                   set(
@@ -385,7 +406,7 @@ export function SsoSection({ podeEditar }: { podeEditar: boolean }) {
             <Label className="text-xs text-muted-foreground">Nome do claim de grupos</Label>
             <Input
               value={cfg.claimGrupos}
-              disabled={!podeEditar}
+              disabled={!podeProvedor}
               onChange={(evento) => set("claimGrupos", evento.target.value)}
               placeholder="groups"
             />

@@ -508,13 +508,20 @@ CREATE TABLE managed_users (
   email                NVARCHAR(450)  NOT NULL,
   login                NVARCHAR(450)  NOT NULL CONSTRAINT uq_managed_users_login UNIQUE,
   password_hash        NVARCHAR(450)  NOT NULL,
+  /* Dois perfis (1.4.33, migrations/054-perfil-do-cadastro.sql): `profile_id` é
+     o perfil EM VIGOR, lido pela sessão e pelas guardas; `perfil_base_id` é o
+     perfil DO CADASTRO, escolhido na tela de Usuários, para o qual o usuário
+     volta quando nenhum grupo do AD casa no login pela conta da empresa.
+     NULL = igual ao perfil em vigor. */
   profile_id           NVARCHAR(150)  NOT NULL,
+  perfil_base_id       NVARCHAR(150)  NULL,
   active               BIT            NOT NULL CONSTRAINT df_managed_users_active  DEFAULT 1,
   ad_sync              BIT            NOT NULL CONSTRAINT df_managed_users_adsync  DEFAULT 0,
   must_change_password BIT            NOT NULL CONSTRAINT df_managed_users_mustpwd DEFAULT 0,
   created_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_created DEFAULT SYSDATETIMEOFFSET(),
   updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET(),
-  CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id)
+  CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id),
+  CONSTRAINT fk_managed_users_perfil_base FOREIGN KEY (perfil_base_id) REFERENCES access_profiles (id)
 );
 
 /* ─── COLUNAS DE USUÁRIO ─────────────────────────────────────────────────── */

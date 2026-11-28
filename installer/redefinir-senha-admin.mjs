@@ -99,7 +99,7 @@ async function main() {
           .query(
             `update managed_users
                 set password_hash = @h, must_change_password = 1, active = 1,
-                    profile_id = @p, updated_at = @a
+                    profile_id = @p, perfil_base_id = @p, updated_at = @a
               where id = @id`,
           );
       } else {

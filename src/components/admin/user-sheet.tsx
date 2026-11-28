@@ -139,7 +139,9 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
       setName(user?.name ?? "");
       setEmail(user?.email ?? "");
       setLogin(user?.login ?? "");
-      setProfileId(user?.profileId ?? "");
+      // O formulário edita o perfil DO CADASTRO (1.4.33). O perfil em vigor
+      // pode ser outro, vindo do grupo do AD: aparece no aviso abaixo do campo.
+      setProfileId(user?.perfilBaseId ?? "");
       setActive(user?.active ?? true);
       setNewPass("");
       setConfirm("");
@@ -177,13 +179,21 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
 
   const selectedProfile = profiles.find((perfil) => perfil.id === profileId);
 
+  // Dois perfis (1.4.33): quando o perfil em vigor não é o do cadastro, ele
+  // veio do grupo do AD, na última entrada pela conta da empresa.
+  const perfilPeloGrupo =
+    user && user.profileId !== user.perfilBaseId
+      ? (profiles.find((perfil) => perfil.id === user.profileId)?.name ?? "—")
+      : null;
+
   // Só os perfis que cabem nas permissões de quem está editando (1.4.31): o
   // servidor recusa dar um perfil com permissão que o autor não tem. O perfil
-  // que o usuário já tem continua na lista, para a seleção não ficar vazia.
+  // que o usuário já tem (o do cadastro, que é o que este campo mostra)
+  // continua na lista, para a seleção não ficar vazia.
   const { all: minhasPermissoes } = usePermissions();
   const perfisOferecidos = profiles.filter(
     (perfil) =>
-      perfil.id === user?.profileId ||
+      perfil.id === user?.perfilBaseId ||
       permissoesQueFaltam(minhasPermissoes, perfil.permissions).length === 0,
   );
 
@@ -502,6 +512,17 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                 </SelectContent>
               </Select>
               <FieldError msg={errors.profileId} />
+              {perfilPeloGrupo && (
+                <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Perfil atual pelo grupo do AD: <strong>{perfilPeloGrupo}</strong>. O perfil
+                    acima é o do cadastro: vale para quem não está em nenhum grupo mapeado. Se você
+                    trocar o perfil do cadastro, a troca passa a valer na hora, até a próxima
+                    entrada desta pessoa pela conta da empresa, que recalcula pelo grupo.
+                  </span>
+                </div>
+              )}
             </div>
 
             {selectedProfile && (
