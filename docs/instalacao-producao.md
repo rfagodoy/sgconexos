@@ -1,6 +1,6 @@
 # Instalação em Produção — Sistema de Gestão de Conexos
 
-> Versão do sistema: **1.4.34**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
+> Versão do sistema: **1.4.35**. Público: equipe de TI do cliente, com acesso de Administrador ao servidor.
 
 ## Resumo
 
@@ -56,7 +56,7 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 | Informação | Exemplo | ✓ |
 |---|---|---|
-| Instalador | `sgconexos-setup-1.4.34.exe` | ☐ |
+| Instalador | `sgconexos-setup-1.4.35.exe` | ☐ |
 | Servidor do SQL Server | `SRVSQL01` ou `SRVSQL01\SQLEXPRESS` | ☐ |
 | Porta do SQL Server | `1433` | ☐ |
 | Login e senha do SQL | `sgconexos_app` / (senha) | ☐ |
@@ -70,16 +70,16 @@ Se a TI já publica sistemas assim (como no ambiente de QA), basta pedir a ela o
 
 ### 2.1 Conferir o instalador
 
-Copie o **`sgconexos-setup-1.4.34.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
+Copie o **`sgconexos-setup-1.4.35.exe`** para o servidor e confira que ele chegou íntegro. No PowerShell:
 
 ```powershell
-Get-FileHash .\sgconexos-setup-1.4.34.exe -Algorithm SHA256
+Get-FileHash .\sgconexos-setup-1.4.35.exe -Algorithm SHA256
 ```
 
 O resultado precisa ser exatamente:
 
 ```
-E26035D4038764603D0C05BC01248CB3E0A7F178A78A661ECCD9F6335510B5EB
+C1BF8ADBD21C10CE68903C4E26D9944FA418BA84B4ECA6E2686B56DC095FEE46
 ```
 
 Se for diferente, não execute: baixe o arquivo de novo.
@@ -116,7 +116,7 @@ Se houver **nginx no mesmo servidor**, ao final o instalador confere a configura
 
 ## 3. Primeiro acesso
 
-1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.34** no rodapé.
+1. No próprio servidor, abra `http://localhost:3000`. Deve aparecer a tela de login, com a versão **1.4.35** no rodapé.
 2. Entre com o usuário `admin` e a senha inicial, informada pelo fornecedor na entrega.
 3. O sistema pede uma **senha nova**. Escolha uma senha forte e guarde-a no cofre de senhas da empresa.
 

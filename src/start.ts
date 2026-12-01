@@ -2,6 +2,7 @@ import { createStart, createMiddleware } from "@tanstack/react-start";
 
 import { renderErrorPage } from "./lib/error-page";
 import { FUNCOES_PUBLICAS } from "./lib/auth/funcoes-publicas";
+import { criarFetchLimitado } from "./lib/fetch-limitado";
 
 /**
  * Server function que não existe (1.4.31, teste de invasão de 27/11/2026).
@@ -125,4 +126,7 @@ export const startInstance = createStart(() => ({
   // antes deste roteador, e escapavam dela.
   requestMiddleware: [errorMiddleware],
   functionMiddleware: [registroDeErros],
+  // Teto de ritmo e nova tentativa no 429 do WAF (01/12/2026) — ver
+  // `fetch-limitado.ts`. Só vale no navegador; no SSR a chamada é direta.
+  serverFns: { fetch: criarFetchLimitado((entrada, init) => fetch(entrada, init)) },
 }));
