@@ -606,7 +606,8 @@ function ConexosPage() {
     /** Aborta quando esta janela é trocada por outra consulta. */
     sinal: AbortSignal;
     uso: Map<number, number>; // bloco → último acesso (para descartar o antigo)
-    buscando: Set<number>;
+    /** Blocos em voo, cada um cancelável sozinho quando sai da faixa. */
+    buscando: Map<number, AbortController>;
   };
   const janelaRef = useRef<Janela | null>(null);
   // O servidor manda linha como ARRAY (ver pagina.ts); `decodificar` remonta a
@@ -670,7 +671,7 @@ function ConexosPage() {
           req: myReq,
           sinal: cancelar.signal,
           uso: new Map([[0, Date.now()]]),
-          buscando: new Set(),
+          buscando: new Map(),
         };
         setPageData({ rows: linhas, total, totals });
       } else {
@@ -697,12 +698,15 @@ function ConexosPage() {
   };
   /**
    * Garante que os blocos da faixa visível estejam carregados, e descarta os
-   * mais antigos acima do teto. Chamada pela grade a cada mudança de rolagem.
+   * mais antigos acima do teto. Chamada (por `carregarFaixa`) quando a rolagem
+   * assenta.
    *
    * Idempotente e tolerante a corrida: blocos já em voo ficam em `buscando`, e
-   * resposta de uma consulta antiga (`req` diferente) é ignorada.
+   * resposta de uma consulta antiga (`req` diferente) é ignorada. Bloco em voo
+   * que saiu da faixa é cancelado (01/12/2026): ao arrastar a barra, o servidor
+   * deixa de rodar consulta de trecho que o usuário já passou.
    */
-  const carregarFaixa = useCallback(async (inicio: number, fim: number) => {
+  const buscarFaixa = useCallback(async (inicio: number, fim: number) => {
     const j = janelaRef.current;
     if (!j) return; // só existe no modo "Todos"
 
@@ -711,6 +715,8 @@ function ConexosPage() {
       Math.ceil(j.total / JANELA_BLOCO) - 1,
       Math.floor(fim / JANELA_BLOCO) + JANELA_PREFETCH,
     );
+
+    for (const [bloco, cancelar] of j.buscando) if (bloco < de || bloco > ate) cancelar.abort();
 
     const faltando: number[] = [];
     for (let bloco = de; bloco <= ate; bloco++) {
@@ -721,22 +727,27 @@ function ConexosPage() {
     }
     if (!faltando.length) return;
 
-    for (const bloco of faltando) j.buscando.add(bloco);
     await Promise.all(
       faltando.map(async (bloco) => {
+        // Sinal próprio do bloco, que também cai se a consulta inteira for trocada.
+        const cancelar = new AbortController();
+        if (j.sinal.aborted) cancelar.abort();
+        else j.sinal.addEventListener("abort", () => cancelar.abort(), { once: true });
+        j.buscando.set(bloco, cancelar);
         try {
           const res = (await listConexosPage({
             data: { ...j.base, page: bloco, pageSize: JANELA_BLOCO, withMeta: false },
-            signal: j.sinal,
+            signal: cancelar.signal,
           })) as PageRes;
           if (janelaRef.current !== j || j.req !== reqIdRef.current) return; // obsoleto
           const linhas = decodificar(res);
           const off = bloco * JANELA_BLOCO;
           for (let i = 0; i < linhas.length; i++) j.linhas[off + i] = linhas[i];
         } catch (err) {
-          if (!j.sinal.aborted) console.error("[conexos] falha ao carregar bloco", bloco, err);
+          if (!cancelar.signal.aborted)
+            console.error("[conexos] falha ao carregar bloco", bloco, err);
         } finally {
-          j.buscando.delete(bloco);
+          if (j.buscando.get(bloco) === cancelar) j.buscando.delete(bloco);
         }
       }),
     );
@@ -756,6 +767,52 @@ function ConexosPage() {
     // valor a valor — `slice` preserva os buracos.
     setPageData({ rows: j.linhas.slice(), total: j.total, totals: j.totals });
   }, []);
+
+  /**
+   * Chamada pela grade a cada mudança de rolagem. Espera a rolagem assentar
+   * antes de buscar (01/12/2026): arrastar a barra do topo ao fim disparava
+   * 276 consultas em 1 s — 88 por segundo, perto do limite de 100 do WAF da
+   * produção — por trechos que o usuário nem via. Na rolagem contínua, o teto
+   * de espera garante que os blocos continuem chegando; na rolagem normal, os
+   * blocos de folga (`JANELA_PREFETCH`) já estão carregados e a espera não
+   * aparece.
+   */
+  const ESPERA_ROLAGEM_MS = 150;
+  const ESPERA_ROLAGEM_MAX_MS = 500;
+  const faixaPendenteRef = useRef<{
+    inicio: number;
+    fim: number;
+    desde: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const carregarFaixa = useCallback(
+    (inicio: number, fim: number) => {
+      const agora = Date.now();
+      const pendente = faixaPendenteRef.current;
+      if (pendente) clearTimeout(pendente.timer);
+      const desde = pendente?.desde ?? agora;
+      const espera = Math.max(
+        0,
+        Math.min(ESPERA_ROLAGEM_MS, desde + ESPERA_ROLAGEM_MAX_MS - agora),
+      );
+      faixaPendenteRef.current = {
+        inicio,
+        fim,
+        desde,
+        timer: setTimeout(() => {
+          faixaPendenteRef.current = null;
+          void buscarFaixa(inicio, fim);
+        }, espera),
+      };
+    },
+    [buscarFaixa],
+  );
+  useEffect(
+    () => () => {
+      if (faixaPendenteRef.current) clearTimeout(faixaPendenteRef.current.timer);
+    },
+    [],
+  );
 
   const refetchPage = (): Promise<void> =>
     lastQueryRef.current ? fetchPage(lastQueryRef.current) : Promise.resolve();
