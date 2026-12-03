@@ -416,6 +416,39 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     grupo: "ajuste",
     desdeVersao: "1.0.0",
   },
+  {
+    nome: "SG_NOME_INSTANCIA",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "SRVAPP01",
+    comentada: true,
+    descricao: "Nome desta máquina nas tarefas e nos erros (padrão: o nome do Windows).",
+    detalhe: [
+      "Só faz diferença com dois servidores no mesmo banco (1.4.36): cada tarefa",
+      "longa grava qual máquina a executa. Deixe ausente, a não ser que as duas",
+      "máquinas tenham o mesmo nome. Letras, números, ponto e hífen; o resto vira hífen.",
+    ],
+    destinos: ["modelo-manual"],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
+  {
+    nome: "SG_PRAZO_DONO_MS",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "2100000",
+    comentada: true,
+    descricao:
+      "Só para os roteiros de teste: prazo, em ms, da posse de uma tarefa (padrão 35 min).",
+    detalhe: [
+      "NÃO use em produção. O prazo é maior que a espera pelo banco (30 min) de",
+      "propósito: menor que ela, a outra máquina tomaria por abandonada uma",
+      "tarefa que ainda vai voltar a gravar.",
+    ],
+    destinos: [],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
 ];
 
 /** Nomes das que o serviço exige para subir. */

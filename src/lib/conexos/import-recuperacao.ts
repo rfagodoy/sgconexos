@@ -22,9 +22,11 @@
 import { comPacienciaDeConexao, execute, query, queryOne } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
 import { registrar, registrarErro } from "@/lib/log";
+// Quanto o desfazer automático espera o banco voltar a cada instrução. Mora em
+// `trava-com-dono.ts` desde a 1.4.36, amarrada ao prazo da posse.
+import { PACIENCIA_SEGUNDO_PLANO_MS } from "@/lib/trava-com-dono";
 
-/** Quanto o desfazer automático espera o banco voltar a cada instrução. */
-export const PACIENCIA_SEGUNDO_PLANO_MS = 30 * 60_000;
+export { PACIENCIA_SEGUNDO_PLANO_MS };
 
 /** Quem aparece na Auditoria como autor do desfazer automático. */
 export const DESFEITA_POR = "sistema";
