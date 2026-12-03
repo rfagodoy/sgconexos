@@ -109,7 +109,9 @@ export interface Posse {
 
 /**
  * Começa a renovar a posse de uma tarefa que ESTE processo acabou de tomar
- * (com `sqlTomarPosse`).
+ * (com `sqlTomarPosse`). `tomadaEm` é o `Date.now()` lido ANTES do update que
+ * tomou a posse: o banco gravou o prazo depois dele, então contar dali faz a
+ * dona desistir antes do prazo do banco, nunca depois.
  *
  *   • A cada pulso: `vivo_ate` renovado, só se o dono ainda sou eu. Nenhuma
  *     linha alterada = outro processo tomou a tarefa (ou ela sumiu): o `sinal`
@@ -119,7 +121,12 @@ export interface Posse {
  *   • Sem renovar por `prazoMs()`: aborta — a partir daí a outra máquina já
  *     pode ter assumido.
  */
-export function iniciarPulso(tabela: TabelaComDono, colunaId: "id" | "chave", id: string): Posse {
+export function iniciarPulso(
+  tabela: TabelaComDono,
+  colunaId: "id" | "chave",
+  id: string,
+  tomadaEm: number = Date.now(),
+): Posse {
   if (!TABELAS.has(tabela) || (colunaId !== "id" && colunaId !== "chave"))
     throw new Error(`Tabela sem dono: ${tabela}.${colunaId}`);
 
@@ -132,12 +139,16 @@ export function iniciarPulso(tabela: TabelaComDono, colunaId: "id" | "chave", id
   const perder = (motivo: string) => {
     if (controle.signal.aborted) return;
     perdeu = true;
+    // Perdida não volta: nada de pulso nem de desistência daqui em diante.
+    clearInterval(relogio);
+    clearTimeout(desistencia);
     registrar("aviso", "posse.perdida", { tabela, id, motivo });
     controle.abort(new Error(`A tarefa ${tabela} ${id} não é mais deste servidor (${motivo}).`));
   };
 
-  // Desistência pelo relógio local. A primeira conta começa aqui (chame
-  // `iniciarPulso` logo depois de tomar a posse); depois é rearmada a cada
+  // Desistência pelo relógio local. A primeira conta começa em `tomadaEm`
+  // (o `Date.now()` de ANTES do update que tomou a posse; omitido, agora);
+  // depois é rearmada a cada
   // pulso que dá certo, contando do momento em que o pulso SAIU — o banco
   // gravou o novo prazo depois disso, então a dona desiste antes, nunca
   // depois, de a outra poder assumir.
@@ -147,7 +158,7 @@ export function iniciarPulso(tabela: TabelaComDono, colunaId: "id" | "chave", id
     desistencia = setTimeout(() => perder("sem renovar dentro do prazo"), Math.max(0, restanteMs));
     desistencia.unref?.();
   };
-  armarDesistencia(prazoMs());
+  armarDesistencia(prazoMs() - (Date.now() - tomadaEm));
 
   const pulsar = async () => {
     const saiu = Date.now();

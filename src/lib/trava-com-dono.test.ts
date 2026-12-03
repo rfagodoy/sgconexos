@@ -6,7 +6,7 @@ vi.mock("@/db/client", () => ({
   execute: (sql: string, params?: unknown[]) => execute(sql, params),
 }));
 
-import { instancia } from "./instancia";
+import { instancia, nomeInstancia } from "./instancia";
 import { iniciarPulso, prazoMs, PULSO_MS, sqlDonoVivo } from "./trava-com-dono";
 
 const CHAVE = Symbol.for("sgconexos.instancia");
@@ -37,6 +37,20 @@ describe("instancia: quem sou eu no banco (1.4.36)", () => {
     try {
       vi.stubEnv("SG_NOME_INSTANCIA", "no-a");
       expect(instancia().startsWith("no-a:")).toBe(true);
+    } finally {
+      (globalThis as Record<symbol, unknown>)[CHAVE] = guardado;
+    }
+  });
+});
+
+describe("nomeInstancia: limpo para o like de sqlDonoVivo", () => {
+  it("troca o que não é letra, número, ponto ou hífen por hífen", () => {
+    const guardado = (globalThis as Record<symbol, unknown>)[CHAVE];
+    delete (globalThis as Record<symbol, unknown>)[CHAVE];
+    try {
+      vi.stubEnv("SG_NOME_INSTANCIA", "SRV_APP1");
+      expect(nomeInstancia()).toBe("SRV-APP1");
+      expect(instancia().startsWith("SRV-APP1:")).toBe(true);
     } finally {
       (globalThis as Record<symbol, unknown>)[CHAVE] = guardado;
     }
@@ -88,6 +102,35 @@ describe("iniciarPulso", () => {
     await vi.advanceTimersByTimeAsync(PULSO_MS);
     expect(posse.sinal.aborted).toBe(true);
     expect(posse.perdida()).toBe(true);
+    await posse.soltar();
+  });
+
+  it("pulso renovando sempre: a posse não vence, nem depois do prazo", async () => {
+    vi.stubEnv("SG_PRAZO_DONO_MS", "");
+    const posse = iniciarPulso("conexos_import", "id", "id-1");
+    await vi.advanceTimersByTimeAsync(40 * 60_000);
+    expect(posse.sinal.aborted).toBe(false);
+    expect(posse.perdida()).toBe(false);
+    await posse.soltar();
+  });
+
+  it("tomadaEm no passado: a primeira desistência conta de lá", async () => {
+    vi.stubEnv("SG_PRAZO_DONO_MS", "");
+    execute.mockRejectedValue(new Error("sem banco"));
+    const posse = iniciarPulso("conferencias", "id", "id-1", Date.now() - (prazoMs() - 1000));
+    await vi.advanceTimersByTimeAsync(999);
+    expect(posse.sinal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(posse.sinal.aborted).toBe(true);
+    await posse.soltar();
+  });
+
+  it("perdida a posse, o pulso para na hora", async () => {
+    execute.mockResolvedValue(0);
+    const posse = iniciarPulso("conferencias", "id", "id-1");
+    await vi.advanceTimersByTimeAsync(PULSO_MS);
+    expect(posse.perdida()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
     await posse.soltar();
   });
 

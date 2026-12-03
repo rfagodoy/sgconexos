@@ -13,6 +13,12 @@
  * processo morre, a conexão cai e o SQL Server solta a trava sozinho — não
  * existe trava esquecida. Termina com commit (ou rollback, se `fn` lançar), o
  * que a solta.
+ *
+ * O outro lado disso: se a conexão que segura a trava cair enquanto `fn` ainda
+ * roda, o SQL Server solta a trava e a outra máquina pode começar a mesma
+ * rotina. Aceitável para rotinas idempotentes (todas as de hoje); quem precisar
+ * de exclusão estrita confere de novo sob a própria guarda (um `update`
+ * condicional, a posse com dono).
  */
 import { getPool, sql } from "@/db/client";
 
