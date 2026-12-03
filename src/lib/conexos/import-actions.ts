@@ -232,7 +232,12 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // outra carga gravar por cima de dado parcial. Como o prazo e gravado aqui
     // e nunca mais mexido, a aplicacao tambem nao precisa renovar nada enquanto
     // roda — o que importa numa carga de 200 mil linhas, que leva ~27 minutos.
-    if (!(await tomarAplicacao(data.importId))) {
+    //
+    // (1.4.36) A mesma instrução grava a POSSE (dono e prazo), que o pulso
+    // renova enquanto a aplicação roda: é por ela que a outra máquina sabe que
+    // a carga APLICANDO está viva. A trava sem fim continua como antes.
+    const posse = await tomarAplicacao(data.importId);
+    if (!posse) {
       const cur = await queryOne<{ status: string }>(
         `select status from conexos_import where id = @p0`,
         [data.importId],
@@ -263,6 +268,11 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // que a tela de Administração manda usar. O desfazer é recusado enquanto
     // a carga está APLICANDO (`desfazerImportacao`).
     const auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // A carga deixa de ser deste processo: no `Set` e no banco (1.4.36).
+    const largar = () => {
+      soltarAplicacao(data.importId);
+      return posse.soltar();
+    };
     // Se a Auditoria não grava, a carga não começa: solta, ela vira órfã e a
     // varredura a desfaz (não há o que desfazer) e libera a importação.
     await execute(
@@ -282,8 +292,8 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         cab.arquivo_hash,
         data.importId,
       ],
-    ).catch((erro) => {
-      soltarAplicacao(data.importId);
+    ).catch(async (erro) => {
+      await largar();
       throw erro;
     });
 
@@ -313,13 +323,16 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     //
     // Com paciência de conexão (1.4.3): se o banco some por alguns minutos
     // entre duas instruções, a carga espera e segue, em vez de cair.
-    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch((erro) => {
-      soltarAplicacao(data.importId);
-      throw erro;
-    });
+    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch(
+      async (erro) => {
+        await largar();
+        throw erro;
+      },
+    );
+    // A posse vai junto: a aplicação para se a perder (1.4.36).
     void comPacienciaDeConexao(PACIENCIA_SEGUNDO_PLANO_MS, () =>
-      executarAplicacao(data.importId, auditId, cab, tAplicacao),
-    ).finally(() => soltarAplicacao(data.importId));
+      executarAplicacao(data.importId, auditId, cab, tAplicacao, posse),
+    ).finally(largar);
     return { ...vazio, ok: true, emAndamento: true, auditId };
   });
 
@@ -613,9 +626,13 @@ export const liberarImportacao = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { avisarImportacaoMudou } = await import("./import-servidor");
     await exigirPermissao("administracao.acessar");
-    const alteradas = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
-      data.importId,
-    ]);
+    // A posse sai junto (1.4.36): quem ainda estiver aplicando (ou desfazendo)
+    // esta carga percebe no próximo pulso e para, em vez de seguir gravando
+    // num sistema que o administrador já devolveu.
+    const alteradas = await execute(
+      `update conexos_import set trava_ate = null, dono = null, vivo_ate = null where id = @p0`,
+      [data.importId],
+    );
     await avisarImportacaoMudou();
     return { ok: alteradas > 0 };
   });

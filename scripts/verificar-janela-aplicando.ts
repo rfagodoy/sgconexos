@@ -32,7 +32,8 @@ async function main() {
     [ID],
   );
   try {
-    diga(await tomarAplicacao(ID), "toma a carga PRONTA");
+    const posse = await tomarAplicacao(ID);
+    diga(!!posse, "toma a carga PRONTA");
     // O que a varredura faria numa requisição logo depois do clique.
     const st = await reconhecerInterrompida(ID, "APLICANDO");
     diga(st === "APLICANDO", "a varredura não a toma por órfã", st);
@@ -48,8 +49,16 @@ async function main() {
       "a segunda tomada recusada não solta a primeira",
     );
 
-    // O processo larga a carga (terminou, ou caiu antes de começar): aí sim é órfã.
+    // Fora do Set mas com a posse viva no banco (1.4.36): é o caso da carga
+    // que a OUTRA máquina aplica. Não é órfã.
     soltarAplicacao(ID);
+    diga(
+      (await reconhecerInterrompida(ID, "APLICANDO")) === "APLICANDO",
+      "fora da memória mas com dono vivo no banco, não é órfã",
+    );
+
+    // O processo larga a carga (terminou, ou caiu antes de começar): aí sim é órfã.
+    await posse?.soltar();
     diga(
       (await reconhecerInterrompida(ID, "APLICANDO")) === "ERRO_APLICACAO",
       "solta, a carga APLICANDO volta a ser reconhecida como órfã",

@@ -382,8 +382,10 @@ async function main() {
   await cabecalho(TRAVA_Z, "APLICADA");
   diga(!(await tomarDesfazer(TRAVA_Z, "Teste")), "não começa o desfazer com outra carga viva");
   await execute(`delete from conexos_import where id = @p0`, [TRAVA_Y]);
-  diga(await tomarAplicacao(TRAVA_X), "sem outra carga viva, aplica");
+  const posseX = await tomarAplicacao(TRAVA_X);
+  diga(!!posseX, "sem outra carga viva, aplica");
   soltarAplicacao(TRAVA_X);
+  await posseX?.soltar();
   await execute(`delete from conexos_import where id = @p0`, [TRAVA_X]);
   diga(
     await tomarDesfazer(TRAVA_Z, "Fulano de Tal"),

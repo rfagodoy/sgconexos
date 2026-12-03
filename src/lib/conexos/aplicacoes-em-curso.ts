@@ -11,8 +11,14 @@
  * a 1.4.4 não resolveu. `tsx` carrega o arquivo uma vez só, por isso os testes
  * passavam.
  *
- * O Set fica em `globalThis`: o servidor é UM processo (start-server.mjs), e
- * assim ele é um só por mais cópias que o empacotador faça deste módulo.
+ * O Set fica em `globalThis`: assim ele é um só neste processo, por mais
+ * cópias que o empacotador faça deste módulo.
+ *
+ * Desde a 1.4.36 ele é só um ATALHO local ("esta carga é minha, nem pergunto
+ * ao banco"). Quem decide se uma carga APLICANDO está abandonada é o banco —
+ * `dono` e `vivo_ate`, ver `reconhecerInterrompida` —, porque com duas
+ * máquinas no mesmo banco a carga que não está neste Set pode ser a que a
+ * outra máquina está aplicando agora.
  */
 const CHAVE = Symbol.for("sgconexos.aplicacoesEmCurso");
 
