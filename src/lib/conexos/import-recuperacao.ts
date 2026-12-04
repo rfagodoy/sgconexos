@@ -55,8 +55,14 @@ const NAO_FOI_FEITO = " O desfazer automático não foi feito: ";
  * A posse se perdeu no meio (1.4.36): o desfazer parou de propósito, sem
  * gravar mais nada. Não é defeito — outra máquina assumiu a carga e a termina.
  */
-function paradoSemPosse(posse: Posse | null, evento: string, importId: string): boolean {
-  if (!posse?.perdida()) return false;
+async function paradoSemPosse(
+  posse: Posse | null,
+  erro: unknown,
+  evento: string,
+  importId: string,
+): Promise<boolean> {
+  const { parouSemPosse } = await import("./import-desfazer");
+  if (!parouSemPosse(posse, erro)) return false;
   registrar("aviso", evento, { importId });
   return true;
 }
@@ -130,7 +136,8 @@ export async function desfazerCargaInterrompida(importId: string): Promise<void>
       }),
     );
   } catch (erro) {
-    if (paradoSemPosse(posse, "importacao.desfazer_automatico.sem_posse", importId)) return;
+    if (await paradoSemPosse(posse, erro, "importacao.desfazer_automatico.sem_posse", importId))
+      return;
     await registrarErro("Importação › desfazer automático", erro, {
       contexto: { importId, mensagem: mensagemDoErro(erro) },
     });
@@ -187,7 +194,8 @@ export async function retomarDesfazer(importId: string): Promise<void> {
       }),
     );
   } catch (erro) {
-    if (paradoSemPosse(posse, "importacao.desfazer_retomado.sem_posse", importId)) return;
+    if (await paradoSemPosse(posse, erro, "importacao.desfazer_retomado.sem_posse", importId))
+      return;
     const ultima = tentativa >= MAXIMO_DE_RETOMADAS;
     await registrarErro("Importação › retomar o desfazer", erro, {
       contexto: {

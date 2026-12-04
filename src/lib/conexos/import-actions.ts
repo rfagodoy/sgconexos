@@ -463,6 +463,7 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
       desfazerImportacaoCompleta,
       estaSendoDesfeita,
       seNinguemDesfaz,
+      parouSemPosse,
     } = await import("./import-desfazer");
     // O sistema pode já estar desfazendo esta carga sozinho (1.4.3), ou outro
     // clique no mesmo botão — nesta máquina ou na outra (1.4.36). Duas ao
@@ -507,8 +508,10 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     const { avisarImportacaoMudou } = await import("./import-servidor");
     let semTrava = false;
     let resultado: Awaited<ReturnType<typeof desfazerImportacaoCompleta>> | undefined;
+    let minha: Parameters<typeof parouSemPosse>[0] = null;
     try {
       resultado = await seNinguemDesfaz(importId, async (posse) => {
+        minha = posse;
         if (!(await tomarDesfazer(importId, sessao.nome || sessao.login))) {
           semTrava = true;
           return undefined;
@@ -517,6 +520,14 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
         // Quem clicou vai para o histórico de cadastros (1.4.30).
         return desfazerImportacaoCompleta(importId, sessao, posse.sinal);
       });
+    } catch (erro) {
+      // A posse se perdeu no meio (1.4.36): outra máquina tomou a carga e a
+      // termina. Não é falha deste pedido nem vai para Administração › Erros:
+      // para quem clicou, é a mesma situação de "já está sendo desfeita".
+      if (!parouSemPosse(minha, erro)) throw erro;
+      const { registrar } = await import("@/lib/log");
+      registrar("aviso", "importacao.desfazer_sem_posse", { importId });
+      resultado = undefined;
     } finally {
       // Terminou (o cabeçalho saiu e a trava com ele) ou falhou (a carga fica
       // DESFAZENDO, travada, até a varredura concluir): a tela dos outros

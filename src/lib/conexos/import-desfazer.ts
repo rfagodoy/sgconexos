@@ -352,6 +352,24 @@ export async function seNinguemDesfaz<R>(
   }
 }
 
+/** O erro de quem parou porque a posse da carga não é mais sua (1.4.36). */
+function semPosse(importId: string): Error {
+  const erro = new Error(`A carga ${importId} não é mais deste servidor.`);
+  erro.name = "AbortError";
+  return erro;
+}
+
+/**
+ * O desfazer parou porque a posse se perdeu (1.4.36): o sinal abortou, ou o
+ * cabeçalho já não era deste processo. Não é defeito — quem tomou a carga a
+ * termina —, e não vai para Administração › Erros.
+ */
+export function parouSemPosse(posse: Posse | null, erro: unknown): boolean {
+  return (
+    !!posse?.perdida() || (posse !== null && erro instanceof Error && erro.name === "AbortError")
+  );
+}
+
 /** Linhas por DELETE nas tabelas grandes, para não segurar lock nem inflar o log. */
 const LOTE_APAGAR = 20_000;
 
@@ -367,7 +385,28 @@ export async function apagarEmLotes(
   tabela: string,
   cond: string,
   importId: string,
+  /**
+   * A posse da carga (1.4.36). Com ela, o laço roda aqui e não no servidor do
+   * banco, um lote por instrução, e confere o sinal antes de cada lote: a
+   * posse perdida para a exclusão no próximo lote, e não no fim da tabela
+   * inteira (168 mil conexos). Sem ela, o laço de sempre, numa ida só.
+   */
+  sinal?: AbortSignal,
 ): Promise<number> {
+  if (sinal) {
+    let total = 0;
+    for (;;) {
+      sinal.throwIfAborted();
+      const [lote] = await query<{ n: number }>(
+        `delete top (${LOTE_APAGAR}) from ${tabela} where ${cond};
+         select @@rowcount as n;`,
+        [importId],
+      );
+      const apagadas = Number(lote?.n ?? 0);
+      total += apagadas;
+      if (apagadas === 0) return total;
+    }
+  }
   const [contagem] = await query<{ total: number }>(
     `declare @n int = 1, @total bigint = 0;
      while @n > 0
@@ -425,7 +464,7 @@ export async function apagarStagingDaCarga(importId: string, sinal?: AbortSignal
   ]) {
     // (1.4.36) Posse perdida: para antes da próxima tabela (ver `seNinguemDesfaz`).
     sinal?.throwIfAborted();
-    await apagarEmLotes(tabela, "import_id = @p0", importId);
+    await apagarEmLotes(tabela, "import_id = @p0", importId, sinal);
   }
 }
 
@@ -472,7 +511,7 @@ export async function desfazerImportacaoCompleta(
 
   // 2. O que a carga criou, de filho para pai.
   passo();
-  const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId);
+  const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId, sinal);
 
   // Produtos na fotografia da tela e da grade (`fotografiasDeProdutos`: a linha
   // mais licenciamentos e reexibições com nomes; o elenco só pela quantidade,
@@ -623,7 +662,18 @@ export async function desfazerImportacaoCompleta(
   passo();
   await apagarRastroDaCarga(importId);
   passo();
-  await execute(`delete from conexos_import where id = @p0`, [importId]);
+  // Com a posse (1.4.36), o cabeçalho só sai se ela ainda é deste processo —
+  // conferido no próprio banco, e não só pelo sinal, que chega com até um
+  // pulso de atraso. Sem `sinal` (roteiros), como sempre.
+  // Nenhuma linha = a posse é de outro: para como se o sinal tivesse abortado,
+  // e quem chama não marca a carga como desfeita.
+  if (sinal) {
+    const apagou = await execute(`delete from conexos_import where id = @p0 and dono = @p1`, [
+      importId,
+      instancia(),
+    ]);
+    if (!apagou) throw semPosse(importId);
+  } else await execute(`delete from conexos_import where id = @p0`, [importId]);
 
   return {
     conexos,
