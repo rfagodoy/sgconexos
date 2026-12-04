@@ -142,5 +142,7 @@ Se a instalação atual for anterior à 1.4.35, leia também as notas das versõ
 
 - Rodaram: a suíte de testes automatizados (567 testes), o lint, a verificação de tipos e as checagens `check:pacote`, `check:env` e `check:versao`.
 - Os casos de teste de tela com dois servidores rodaram tarefa a tarefa durante o desenvolvimento.
-- **Ainda pendentes antes da entrega:** o roteiro completo com dois servidores, `verificar-conferencia-e2e` e `verificar-zerar-carga`. Esta seção será atualizada depois de rodá-los.
+- O roteiro completo com dois servidores (`verificar-dois-servidores-e2e`): 165 verificações, nenhuma falha.
+- A regressão da conferência (`verificar-conferencia-e2e`): 33 verificações, nenhuma falha. O roteiro monta a planilha do SharePoint com toda a base (167.912 conexos) e precisa de `NODE_OPTIONS=--max-old-space-size=8192`.
+- Zerar carga (`verificar-zerar-carga`, numa cópia `_teste` da base): 13 verificações, nenhuma falha.
 - A atualização com dois processos é exercitada na homologação (QAS) antes da produção; este é o teste que vale.
