@@ -143,7 +143,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 - [ ] Uma cópia do arquivo `C:\Program Files\SGConexos\.env` está guardada em local seguro e restrito (ele tem a senha do banco).
 - [ ] A tela **Conexos** abre, e uma nova aba de trabalho (Ctrl+clique num item do menu) **não** abre em branco.
 - [ ] Uma importação de planilha de teste conclui sem erro 413 ou 504.
-- [ ] O backup funciona: no Agendador de Tarefas, clique com o botão direito em **SGConexos › Backup diario › Executar** e confira `C:\Program Files\SGConexos\logs\backup-AAAA-MM.log`.
+- [ ] O backup funciona: rode o comando de backup manual da seção 6.1, que **sempre** faz um backup novo, e confira em `C:\Program Files\SGConexos\logs\backup-AAAA-MM.log` a linha `backup.ok` com o arquivo gravado. Não use o **Executar** da tarefa **SGConexos › Backup diario** para este teste: se o backup agendado do dia já foi feito (por esta máquina ou, com dois servidores, pela outra), a tarefa só registra `backup.ja_feito_hoje` e não grava arquivo novo. Isso é o comportamento certo da tarefa, mas não prova que o backup funciona.
 - [ ] O DBA **restaurou um backup** num banco separado e conseguiu abri-lo (Anexo E.2). Backup que nunca foi restaurado não é garantia.
 
 ---

@@ -2,7 +2,10 @@
  * Backup DIÁRIO do banco (1.2, issue #32) — roda pela tarefa agendada que o
  * instalador cria ("SGConexos\Backup diario", 02:00).
  *
- *   node backup-rotina.mjs
+ *   node backup-rotina.mjs --agendado   (a tarefa agendada: um backup por dia)
+ *   node backup-rotina.mjs              (à mão: sempre faz um backup novo)
+ *
+ * Ver "Duas máquinas no mesmo banco (1.4.36)", abaixo.
  *
  * Até a 1.1.14 o instalador só fazia backup na ATUALIZAÇÃO, e o diário ficava
  * documentado para o cliente configurar por conta própria. Na prática, ninguém
