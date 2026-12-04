@@ -276,6 +276,12 @@ export default {
     void import("./lib/conexos/import-recuperacao")
       .then((modulo) => modulo.varrerCargasPresas())
       .catch((erro) => avisar("importacao.recuperacao_falhou", erro));
+    // Ponte dos avisos entre as máquinas (1.4.36): lê a tabela `eventos` a
+    // cada 2 s e entrega aos conectados daqui o que a outra máquina publicou.
+    // Uma vez por processo (as chamadas seguintes não fazem nada).
+    void import("./lib/eventos/ponte-banco")
+      .then((modulo) => modulo.iniciarPonte())
+      .catch((erro) => avisar("eventos.ponte_nao_iniciou", erro));
     try {
       const origemRecusada = await recusaDeOrigem(request);
       if (origemRecusada) return origemRecusada;

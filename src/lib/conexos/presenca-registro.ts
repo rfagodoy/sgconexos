@@ -13,19 +13,24 @@
  * ou sumir num restart; a versão continua correta em qualquer um desses casos.
  * Se um dia for preciso escolher entre as duas, é esta que se descarta.
  *
- * ── Por que memória de processo ──
+ * ── Por que no banco (1.4.36) ──
  *
- * Mesma escolha (e mesmo limite) do `eventos/hub.ts`, que já guarda as conexões
- * abertas assim: o sistema roda como UM processo atrás do nginx. Uma tabela
- * daria durabilidade que este dado não quer — trava não deve sobreviver ao
- * restart, e um `delete` a cada blur num banco que já recebe importação de 200
- * mil linhas é custo sem retorno.
+ * Até a 1.4.35 isto era memória de processo, como as conexões do
+ * `eventos/hub.ts`: o sistema rodava como UM processo atrás do nginx. O PRD
+ * passou a rodar em duas máquinas no mesmo banco, e cada uma veria metade das
+ * travas — a tela diria "livre" sobre célula ocupada na outra, o que é pior
+ * que não ter trava, porque a pessoa confia nela. Agora o registro é a tabela
+ * `presenca` (migração 058), e o `updateConexoFields` a consulta. A gravação
+ * condicional continua valendo sem mudar nada.
  *
- * 🔴 O DIA EM QUE RODAR EM DOIS PROCESSOS, ISTO PASSA A MENTIR. Cada instância
- * veria metade das travas e a tela diria "livre" sobre célula ocupada — pior
- * que não ter trava, porque a pessoa confia nela. Nesse dia o registro sai
- * daqui para uma tabela com poda curta, e o `updateConexoFields` passa a
- * consultá-la. A gravação condicional continua valendo sem mudar nada.
+ * O custo é o que se queria evitar antes, e ficou pequeno: UMA gravação
+ * (`merge`) por sinal de vida de cada tela — com ~10 pessoas na grade, ~1 por
+ * segundo — e uma leitura do estado na mesma ida ao banco. A trava continua
+ * sem sobreviver ao tempo: quem não dá sinal há 30 s deixa de existir para
+ * todas as leituras, e a faxina (`ponte-banco.ts`) apaga a linha depois.
+ *
+ * O aviso às telas segue pelo `publicarParaUsuarios`, que agora também chega
+ * a quem está conectado na outra máquina (pela tabela `eventos`).
  *
  * ── Prazo, e por que ele é obrigatório ──
  *
@@ -34,12 +39,7 @@
  * o modo clássico de uma trava colaborativa virar suporte por telefone.
  */
 import { publicarParaUsuarios, EVENTO_PRESENCA } from "@/lib/eventos/hub";
-import {
-  chaveDaCelula,
-  TOTAL_CORES_PRESENCA,
-  type CelulaOcupada,
-  type EstadoPresenca,
-} from "./presenca-tipos";
+import { TOTAL_CORES_PRESENCA, type CelulaOcupada, type EstadoPresenca } from "./presenca-tipos";
 
 /**
  * Quanto tempo uma entrada vale sem notícias. O cliente renova a cada
@@ -47,101 +47,184 @@ import {
  *
  * Folgado de propósito: a aba em segundo plano tem os temporizadores
  * estrangulados pelo navegador, e um prazo curto derrubaria a trava de quem só
- * olhou outra janela por um instante.
+ * olhou outra janela por um instante. Contado no relógio do BANCO (1.4.36):
+ * as duas máquinas precisam concordar sobre quem está vivo.
  */
 const VALIDADE_MS = 30_000;
+const VALIDADE_SEG = VALIDADE_MS / 1000;
 
 /** De quanto em quanto tempo o cliente deve dar sinal de vida. */
 export const INTERVALO_SINAL_MS = 10_000;
 
-interface Entrada {
+/** A tela da presença, na coluna `onde`. Hoje só a grade de Conexos tem. */
+const ONDE = "conexos";
+
+/** Cabe em `presenca.celula NVARCHAR(400)`. */
+const MAXIMO_DA_CELULA = 400;
+
+/**
+ * A célula como fica gravada em `presenca.celula` (1.4.36): `["conexoId","colId"]`.
+ *
+ * JSON e não `chaveDaCelula`: aquela separa com o caractere nulo, que o SQL
+ * Server guarda mas algumas ordenações ignoram na comparação. O JSON não tem
+ * separador que um id possa conter, e a coluna compara byte a byte
+ * (`Latin1_General_BIN2`), como o `Map` de antes.
+ */
+function chaveGravada(celula: { conexoId: string; colId: string }): string {
+  return JSON.stringify([celula.conexoId, celula.colId]);
+}
+
+function lerChave(chave: string): { conexoId: string; colId: string } | null {
+  try {
+    const [conexoId, colId] = JSON.parse(chave) as [unknown, unknown];
+    return typeof conexoId === "string" && typeof colId === "string" ? { conexoId, colId } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Uma linha viva de `presenca`, como o estado a lê. */
+interface LinhaPresenca {
   userId: string;
   nome: string;
-  desde: number;
-  expiraEm: number;
+  cor: number;
+  celula: string | null;
+  desde: Date | null;
 }
 
-/**
- * Quem está com a grade aberta. userId → nome + cor + prazo.
- *
- * A ordem do `Map` é a ordem de chegada (renovar com `set` numa chave que já
- * existe não a move), e é nessa ordem que os avatares aparecem.
- */
-const assistindo = new Map<string, { nome: string; cor: number; expiraEm: number }>();
+/** "Visto há menos de 30 s", no relógio do banco. */
+const VIVO = `visto_em > dateadd(second, -${VALIDADE_SEG}, sysdatetimeoffset())`;
 
 /**
- * A primeira cor da paleta que ninguém presente está usando.
- *
- * Decidida AQUI, e não no navegador, porque todas as telas precisam concordar:
- * se cada uma derivasse a cor da própria lista, uma pessoa podia ser violeta
- * para um e âmbar para outro. Com mais gente do que cores, repete a partir da
- * primeira — é o único caso em que duas pessoas dividem cor.
+ * O estado como ele viaja para as telas: as linhas vivas, na ordem de chegada
+ * (é nessa ordem que os avatares aparecem).
  */
-function corLivre(): number {
-  const usadas = new Set([...assistindo.values()].map((presenca) => presenca.cor));
-  for (let i = 0; i < TOTAL_CORES_PRESENCA; i++) if (!usadas.has(i)) return i;
-  return assistindo.size % TOTAL_CORES_PRESENCA;
+function lerEstado(parametroOnde: string): string {
+  return `
+  select sessao_id as userId, nome, cor, celula, celula_desde as desde
+    from presenca
+   where onde = ${parametroOnde} and ${VIVO}
+   order by chegou_em, sessao_id`;
 }
 
-/** Célula ocupada. `chaveDaCelula(conexoId, colId)` → quem. */
-const ocupadas = new Map<string, Entrada & { conexoId: string; colId: string }>();
-
-/** Onde cada pessoa está agora. userId → chave da célula. Uma por pessoa. */
-const ondeEstou = new Map<string, string>();
-
-/**
- * Descarta o que venceu. Roda a cada toque em vez de num temporizador: sem
- * ninguém mexendo na grade não há nada a expirar que interesse a alguém, e um
- * `setInterval` de módulo seguraria o processo vivo à toa.
- */
-function podar(agora: number): boolean {
-  let mudou = false;
-  for (const [userId, presenca] of assistindo) {
-    if (presenca.expiraEm > agora) continue;
-    assistindo.delete(userId);
-    mudou = true;
+function montarEstado(linhas: LinhaPresenca[]): EstadoPresenca {
+  const celulas: CelulaOcupada[] = [];
+  for (const linha of linhas) {
+    const celula = linha.celula ? lerChave(linha.celula) : null;
+    if (!celula) continue;
+    celulas.push({
+      ...celula,
+      userId: linha.userId,
+      nome: linha.nome,
+      desde: linha.desde ? new Date(linha.desde).getTime() : Date.now(),
+    });
   }
-  for (const [chave, entrada] of ocupadas) {
-    if (entrada.expiraEm > agora) continue;
-    ocupadas.delete(chave);
-    ondeEstou.delete(entrada.userId);
-    mudou = true;
-  }
-  return mudou;
-}
-
-/** O estado como ele viaja para as telas. */
-function estado(): EstadoPresenca {
   return {
-    celulas: [...ocupadas.values()].map(
-      ({ conexoId, colId, userId, nome, desde }): CelulaOcupada => ({
-        conexoId,
-        colId,
-        userId,
-        nome,
-        desde,
-      }),
-    ),
-    pessoas: [...assistindo].map(([userId, presenca]) => ({
-      userId,
-      nome: presenca.nome,
-      cor: presenca.cor,
-    })),
+    celulas,
+    pessoas: linhas.map((linha) => ({ userId: linha.userId, nome: linha.nome, cor: linha.cor })),
   };
 }
 
 /**
- * Manda o estado para quem está com a grade aberta — e só para eles.
+ * Manda o estado para quem está com a grade aberta — e só para eles, nas duas
+ * máquinas.
  *
  * Não é `publicarParaTodos` de propósito: quem está em Contratos não tem o que
  * fazer com isso, e a carga traz nome de pessoa e o que ela está editando.
  * Mandar só a quem a tela interessa é ao mesmo tempo menos tráfego e menos
  * exposição.
  */
-function anunciar() {
-  const dados = JSON.stringify(estado());
-  publicarParaUsuarios(assistindo.keys(), EVENTO_PRESENCA, dados);
+function anunciar(estado: EstadoPresenca) {
+  publicarParaUsuarios(
+    estado.pessoas.map((pessoa) => pessoa.userId),
+    EVENTO_PRESENCA,
+    JSON.stringify(estado),
+  );
 }
+
+/**
+ * Um sinal: grava a linha da pessoa e devolve o estado, numa ida só ao banco.
+ * Parâmetros: @p0 = usuário, @p1 = nome, @p2 = tela (`onde`), @p3 = célula.
+ *
+ * A chave da linha (`sessao_id`) é o id do usuário: a presença é POR PESSOA,
+ * como sempre foi — duas abas da mesma pessoa são uma presença só.
+ *
+ * Quem chega (sem linha viva) recebe cor e ordem de chegada novas; quem renova
+ * as mantém. A cor é a primeira da paleta que nenhum vivo usa — decidida aqui,
+ * e não no navegador, porque todas as telas precisam concordar. Com mais gente
+ * do que cores, repete a partir da primeira.
+ *
+ * A célula pedida:
+ *   • de outro vivo → recusada; a pessoa fica sem célula;
+ *   • de alguém morto (sem sinal há 30 s) → tomada (a linha morta a perde);
+ *   • a mesma que já era minha → renova e preserva `celula_desde`, que é o
+ *     "há 14 segundos" da tela (reiniciá-lo a cada sinal nunca passaria de 10 s).
+ * Uma célula por pessoa: a linha guarda uma só, então entrar numa nova solta a
+ * anterior, e sair (`celula` nula) também.
+ *
+ * Duas máquinas entregando a mesma célula ao mesmo tempo: o índice único
+ * `ux_presenca_celula` recusa a segunda gravação, e o `catch` a refaz sem
+ * célula, como recusada.
+ */
+const SINAL = `
+  set nocount on;
+  declare @agora datetimeoffset = sysdatetimeoffset();
+  declare @limite datetimeoffset = dateadd(second, -${VALIDADE_SEG}, @agora);
+  declare @cor int, @chegou datetimeoffset, @anterior nvarchar(400), @desdeAnterior datetimeoffset;
+  select @cor = cor, @chegou = chegou_em, @anterior = celula, @desdeAnterior = celula_desde
+    from presenca where sessao_id = @p0 and visto_em > @limite;
+
+  if @cor is null
+    select @cor = coalesce(
+      (select min(c.n) from (values ${Array.from({ length: TOTAL_CORES_PRESENCA }, (_, i) => `(${i})`).join(", ")}) c(n)
+        where c.n not in (select cor from presenca
+                           where sessao_id <> @p0 and onde = @p2 and visto_em > @limite)),
+      (select count(*) from presenca
+        where sessao_id <> @p0 and onde = @p2 and visto_em > @limite) % ${TOTAL_CORES_PRESENCA});
+
+  declare @recusada bit = 0;
+  declare @nova nvarchar(400) = @p3;
+  if @nova is not null and exists (select 1 from presenca
+       where celula = @nova and sessao_id <> @p0 and visto_em > @limite)
+  begin
+    set @recusada = 1;
+    set @nova = null;
+  end
+  -- A célula pode estar presa na linha de quem parou de dar sinal: solta.
+  if @nova is not null
+    update presenca set celula = null, celula_desde = null
+     where celula = @nova and sessao_id <> @p0 and visto_em <= @limite;
+  declare @desde datetimeoffset =
+    case when @nova is null then null
+         when @nova = @anterior collate Latin1_General_BIN2 then @desdeAnterior
+         else @agora end;
+
+  declare @tentou bit = 0;
+  while 1 = 1
+  begin
+    begin try
+      merge presenca with (holdlock) as alvo
+      using (select @p0 as sessao_id) as fonte on alvo.sessao_id = fonte.sessao_id
+      when matched then update set
+        user_id = @p0, nome = @p1, onde = @p2, celula = @nova, celula_desde = @desde,
+        cor = @cor, chegou_em = coalesce(@chegou, @agora), visto_em = @agora
+      when not matched then insert
+        (sessao_id, user_id, nome, onde, celula, celula_desde, cor, chegou_em, visto_em)
+        values (@p0, @p0, @p1, @p2, @nova, @desde, @cor, @agora, @agora);
+      break;
+    end try
+    begin catch
+      -- Outra máquina entregou a mesma célula agora há pouco: recusada.
+      if error_number() not in (2601, 2627) or @tentou = 1 throw;
+      set @tentou = 1;
+      set @recusada = 1;
+      set @nova = null;
+      set @desde = null;
+    end catch
+  end
+
+  select @recusada as recusada;
+  ${lerEstado("@p2")};`;
 
 /**
  * "Estou na grade, e (talvez) nesta célula." Renova o prazo e devolve o estado.
@@ -154,83 +237,54 @@ function anunciar() {
  * outra pessoa. Nesse caso a pessoa continua assistindo, mas sem célula: é o
  * que faz a tela não abrir o editor.
  */
-export function sincronizar(
+export async function sincronizar(
   userId: string,
   nome: string,
   celula: { conexoId: string; colId: string } | null,
-): { estado: EstadoPresenca; recusada: boolean } {
-  const agora = Date.now();
-  podar(agora);
-
-  // A cor fica com a pessoa enquanto ela estiver na tela; só quem CHEGA agora
-  // recebe uma nova.
-  const cor = assistindo.get(userId)?.cor ?? corLivre();
-  assistindo.set(userId, { nome, cor, expiraEm: agora + VALIDADE_MS });
-
-  const anterior = ondeEstou.get(userId);
-  let recusada = false;
-
-  if (!celula) {
-    if (anterior) {
-      ocupadas.delete(anterior);
-      ondeEstou.delete(userId);
-    }
-  } else {
-    const chave = chaveDaCelula(celula.conexoId, celula.colId);
-    const dono = ocupadas.get(chave);
-    if (dono && dono.userId !== userId) {
-      // Ocupada por outro. Solta a minha anterior mesmo assim: eu saí dela de
-      // qualquer forma, e mantê-la presa seria travar duas células por pessoa.
-      if (anterior) {
-        ocupadas.delete(anterior);
-        ondeEstou.delete(userId);
-      }
-      recusada = true;
-    } else {
-      // Uma célula por pessoa: entrar numa nova solta a anterior. Sem isto,
-      // atravessar a grade clicando deixaria um rastro de células travadas.
-      if (anterior && anterior !== chave) ocupadas.delete(anterior);
-      ocupadas.set(chave, {
-        conexoId: celula.conexoId,
-        colId: celula.colId,
-        userId,
-        nome,
-        // `desde` é preservado ao renovar: é o que a tela mostra como "há 14
-        // segundos". Reiniciá-lo a cada sinal de vida faria o contador nunca
-        // passar de 10 s.
-        desde: dono?.userId === userId ? dono.desde : agora,
-        expiraEm: agora + VALIDADE_MS,
-      });
-      ondeEstou.set(userId, chave);
-    }
-  }
-
-  anunciar();
-  return { estado: estado(), recusada };
+): Promise<{ estado: EstadoPresenca; recusada: boolean }> {
+  const chave = celula ? chaveGravada(celula) : null;
+  // Id absurdo (não cabe na coluna): recusada, como célula de outro.
+  const grande = chave !== null && chave.length > MAXIMO_DA_CELULA;
+  const { queryConjuntos } = await import("@/db/client");
+  const [[resposta], linhas] = await queryConjuntos<{ recusada: boolean } & LinhaPresenca>(SINAL, [
+    userId,
+    nome,
+    ONDE,
+    grande ? null : chave,
+  ]);
+  const estado = montarEstado(linhas as LinhaPresenca[]);
+  anunciar(estado);
+  return { estado, recusada: grande || !!resposta?.recusada };
 }
 
 /** "Fechei a grade." Tira a pessoa e a célula dela. */
-export function sair(userId: string): void {
-  const chave = ondeEstou.get(userId);
-  if (chave) ocupadas.delete(chave);
-  ondeEstou.delete(userId);
-  assistindo.delete(userId);
-  anunciar();
+export async function sair(userId: string): Promise<void> {
+  const { query } = await import("@/db/client");
+  const linhas = await query<LinhaPresenca>(
+    `set nocount on;
+     delete from presenca where sessao_id = @p0;
+     ${lerEstado("@p1")}`,
+    [userId, ONDE],
+  );
+  anunciar(montarEstado(linhas));
 }
 
 /**
- * Quem está nesta célula, se houver alguém e não for `exceto`.
+ * Quem está nesta célula, se houver alguém vivo e não for `exceto`.
  *
- * É o que o `updateConexoFields` consulta para recusar a gravação. Poda antes
- * de responder: uma trava vencida não pode barrar ninguém.
+ * É o que o `updateConexoFields` consulta para recusar a gravação. Uma trava
+ * vencida (sem sinal há 30 s) não barra ninguém.
  */
-export function donoDaCelula(
+export async function donoDaCelula(
   conexoId: string,
   colId: string,
   exceto?: string,
-): { userId: string; nome: string } | null {
-  if (podar(Date.now())) anunciar();
-  const entrada = ocupadas.get(chaveDaCelula(conexoId, colId));
-  if (!entrada || entrada.userId === exceto) return null;
-  return { userId: entrada.userId, nome: entrada.nome };
+): Promise<{ userId: string; nome: string } | null> {
+  const { queryOne } = await import("@/db/client");
+  const dono = await queryOne<{ userId: string; nome: string }>(
+    `select top (1) user_id as userId, nome from presenca where celula = @p0 and ${VIVO}`,
+    [chaveGravada({ conexoId, colId })],
+  );
+  if (!dono || dono.userId === exceto) return null;
+  return dono;
 }

@@ -26,6 +26,11 @@ import type { Page, Request } from "playwright";
 import { execute, getPool, query, queryOne, sql } from "../src/db/client";
 import { comTravaDoBanco } from "../src/db/trava-do-banco";
 import { ETAPAS_APLICACAO } from "../src/lib/conexos/etapas-importacao";
+import {
+  EVENTO_COLUNAS as EVENTO_COLUNAS_E2E,
+  EVENTO_PERMISSOES as EVENTO_PERMISSOES_E2E,
+  EVENTO_PRESENCA as EVENTO_PRESENCA_E2E,
+} from "../src/lib/eventos/protocolo";
 
 export type Lado = "a" | "b";
 
@@ -2103,6 +2108,288 @@ const CASOS_EXPORTACAO: Caso[] = [
   },
 ];
 
+// ─── Presença e avisos em tempo real (1.4.36) ────────────────────────────────
+// Até a 1.4.35 a presença (quem está em qual célula) e os avisos por SSE
+// viviam na memória de cada processo: com duas máquinas, cada uma via metade
+// das pessoas, dizia "livre" sobre célula ocupada na outra, e o aviso de
+// coluna ou de permissão só chegava a quem estava conectado na mesma máquina.
+
+/** Um evento recebido pelo canal SSE, com o instante da chegada. */
+interface EventoRecebido {
+  evento: string;
+  dados: string;
+  em: number;
+}
+
+/**
+ * Abre o canal de eventos (`/api/eventos`) em `lado` com a sessão `cookie` e
+ * guarda o que chega. `fechar` derruba a conexão.
+ */
+async function ouvirEventos(lado: Lado, cookie: string) {
+  const controle = new AbortController();
+  const recebidos: EventoRecebido[] = [];
+  const resposta = await fetch(`${LADOS[lado].base}/api/eventos`, {
+    headers: { cookie, accept: "text/event-stream" },
+    signal: controle.signal,
+  });
+  if (resposta.status !== 200 || !resposta.body)
+    throw new Error(`canal de eventos em ${lado} respondeu ${resposta.status}`);
+  const leitor = resposta.body.getReader();
+  const decodificador = new TextDecoder();
+  void (async () => {
+    let resto = "";
+    try {
+      for (;;) {
+        const { value, done } = await leitor.read();
+        if (done) break;
+        resto += decodificador.decode(value, { stream: true });
+        let fim: number;
+        while ((fim = resto.indexOf("\n\n")) >= 0) {
+          const bloco = resto.slice(0, fim);
+          resto = resto.slice(fim + 2);
+          let evento = "";
+          const dados: string[] = [];
+          for (const linha of bloco.split("\n")) {
+            if (linha.startsWith("event: ")) evento = linha.slice(7);
+            else if (linha.startsWith("data: ")) dados.push(linha.slice(6));
+          }
+          if (evento) recebidos.push({ evento, dados: dados.join("\n"), em: Date.now() });
+        }
+      }
+    } catch {
+      // Abortado por `fechar`.
+    }
+  })();
+  return { recebidos, fechar: () => controle.abort() };
+}
+
+/** Espera chegar um evento `nome` (depois de `desde`) que satisfaça `filtro`. */
+async function esperarEvento(
+  recebidos: EventoRecebido[],
+  nome: string,
+  desde: number,
+  ms: number,
+  filtro: (dados: string) => boolean = () => true,
+): Promise<EventoRecebido | null> {
+  const fim = Date.now() + ms;
+  for (;;) {
+    const achado = recebidos.find((um) => um.evento === nome && um.em >= desde && filtro(um.dados));
+    if (achado) return achado;
+    if (Date.now() >= fim) return null;
+    await esperar(100);
+  }
+}
+
+const PERFIL_PONTE = "E2E dois servidores ponte";
+
+const CASOS_PRESENCA_EVENTOS: Caso[] = [
+  {
+    nome: "presença: usuário 1 em A ocupa a célula, usuário 2 em B a vê ocupada em até 12 s",
+    async rodar({ cookie, pagina }) {
+      // A tela do roteiro está aberta em B como o usuário 1 e daria sinal de
+      // vida "sem célula" a cada 10 s, soltando a célula que ele ocupa em A.
+      await largarTela(pagina);
+      const segunda = await segundaPessoa();
+      const linha = await queryOne<{ id: string }>(`select top (1) id from conexos order by id`);
+      if (!linha) throw new Error("sem conexo na base");
+      const celula = { conexoId: linha.id, colId: "papel" };
+      const usuario1 = await queryOne<{ id: string }>(
+        `select id from managed_users where login = @p0`,
+        [LOGIN],
+      );
+      const gravarEmB = () =>
+        chamarFuncao<unknown>("b", segunda.cookie, "updateConexoFields", {
+          id: celula.conexoId,
+          patch: {},
+          celula: celula.colId,
+        });
+      type Resposta = { estado: { celulas: { userId: string }[] }; recusada: boolean };
+      const ouvinte = await ouvirEventos("b", segunda.cookie);
+      try {
+        // Contraprova: antes de A ocupar, a célula está livre para B.
+        const livre = await chamarFuncao<Resposta>("b", segunda.cookie, "sincronizarPresenca", {
+          celula,
+        });
+        diga(
+          livre.valor?.recusada === false,
+          "antes, a célula está livre para o usuário 2 em B",
+          livre.corpo.slice(0, 300),
+        );
+        await chamarFuncao("b", segunda.cookie, "sincronizarPresenca", { celula: null });
+        const gravacaoLivre = await gravarEmB();
+        diga(
+          gravacaoLivre.status === 200,
+          "e a gravação dele nela não é recusada",
+          `${gravacaoLivre.status} ${gravacaoLivre.corpo.slice(0, 300)}`,
+        );
+
+        const desde = Date.now();
+        const ocupou = await chamarFuncao<Resposta>("a", cookie, "sincronizarPresenca", { celula });
+        diga(ocupou.valor?.recusada === false, "o usuário 1 ocupou a célula em A", ocupou.corpo);
+        const aviso = await esperarEvento(
+          ouvinte.recebidos,
+          EVENTO_PRESENCA_E2E,
+          desde,
+          12_000,
+          // A célula nas mãos do USUÁRIO 1. Esperado ANTES de qualquer sinal
+          // do usuário 2 em B: o estado que o próprio B monta e anuncia num
+          // sinal também traria a célula, e não provaria nada sobre a ponte.
+          (dados) =>
+            (JSON.parse(dados) as { celulas: { conexoId: string; userId: string }[] }).celulas.some(
+              (uma) => uma.conexoId === celula.conexoId && uma.userId === usuario1?.id,
+            ),
+        );
+        diga(
+          aviso !== null,
+          `o canal do usuário 2 em B recebeu a presença de A em ${aviso ? aviso.em - desde : "—"} ms`,
+        );
+
+        let recusouEm = -1;
+        while (Date.now() - desde <= 12_000) {
+          const tentativa = await gravarEmB();
+          if (tentativa.status === 409 && tentativa.corpo.includes("está editando")) {
+            recusouEm = Date.now() - desde;
+            break;
+          }
+          await esperar(500);
+        }
+        diga(
+          recusouEm >= 0,
+          `B recusa a gravação do usuário 2 na célula (donoDaCelula) em ${recusouEm} ms`,
+          "não recusou em 12 s",
+        );
+        const pedido = await chamarFuncao<Resposta>("b", segunda.cookie, "sincronizarPresenca", {
+          celula,
+        });
+        diga(
+          pedido.valor?.recusada === true,
+          "e não entrega a célula ao usuário 2 em B",
+          pedido.corpo.slice(0, 300),
+        );
+        // A saída de A também chega: a célula volta a ficar livre em B.
+        await chamarFuncao("a", cookie, "sairDaPresenca", {});
+        const solta = await chamarFuncao<Resposta>("b", segunda.cookie, "sincronizarPresenca", {
+          celula,
+        });
+        diga(
+          solta.valor?.recusada === false,
+          "o usuário 1 saiu em A: a célula volta a estar livre em B",
+          solta.corpo.slice(0, 300),
+        );
+      } finally {
+        ouvinte.fechar();
+        await chamarFuncao("a", cookie, "sairDaPresenca", {}).catch(() => {});
+        await chamarFuncao("b", segunda.cookie, "sairDaPresenca", {}).catch(() => {});
+        await apagarSegundaPessoa();
+      }
+    },
+  },
+  {
+    nome: "aviso: coluna criada em A chega ao cliente conectado em B em até 5 s",
+    async rodar({ cookie }) {
+      const nomeTecnico = `e2e_ponte_${Date.now().toString(36)}`;
+      const ouvinteB = await ouvirEventos("b", cookie);
+      let colunaId: string | null = null;
+      try {
+        // Contraprova: nada de coluna chega a B enquanto ninguém mexe.
+        const antes = Date.now();
+        const espontaneo = await esperarEvento(ouvinteB.recebidos, EVENTO_COLUNAS_E2E, antes, 3000);
+        diga(espontaneo === null, "sem mudança, B não recebe aviso de coluna");
+
+        const desde = Date.now();
+        const criada = await chamarFuncao<{ id: string }>("a", cookie, "criarColunaUsuario", {
+          technicalName: nomeTecnico,
+          label: "E2E ponte",
+          type: "numero",
+          entidade: "MANUTENCAO_CONEXOS",
+        });
+        colunaId = criada.valor?.id ?? null;
+        diga(!!colunaId, "a coluna foi criada em A", criada.corpo.slice(0, 300));
+        const aviso = await esperarEvento(ouvinteB.recebidos, EVENTO_COLUNAS_E2E, desde, 5000);
+        diga(
+          aviso !== null,
+          `o cliente em B recebeu o aviso em ${aviso ? aviso.em - desde : "—"} ms`,
+          "não chegou em 5 s",
+        );
+        // E veio pela tabela, gravado por A (B não publicou nada).
+        const gravado = await queryOne<{ origem: string }>(
+          `select top (1) origem from eventos where evento = @p0 order by id desc`,
+          [EVENTO_COLUNAS_E2E],
+        ).catch(() => null);
+        diga(
+          !!gravado?.origem.startsWith(`${LADOS.a.nome}:`),
+          "o evento está em `eventos` com a origem de A",
+          String(gravado?.origem),
+        );
+      } finally {
+        ouvinteB.fechar();
+        if (colunaId)
+          await chamarFuncao("a", cookie, "removerColunaUsuario", { id: colunaId }).catch(() => {});
+        await execute(`delete from conexos_colunas_usuario where nome_tecnico = @p0`, [
+          nomeTecnico,
+        ]).catch(() => {});
+      }
+    },
+  },
+  {
+    nome: "aviso: permissão alterada em A avisa a sessão em B em até 5 s",
+    async rodar({ cookie }) {
+      const { nanoid } = await import("nanoid");
+      const segunda = await segundaPessoa();
+      await execute(`delete from access_profiles where name = @p0`, [PERFIL_PONTE]);
+      const perfilId = nanoid();
+      await execute(
+        `insert into access_profiles (id, name, description, permissions, is_system, created_at, updated_at)
+         values (@p0, @p1, N'roteiro de dois servidores', N'["conexos.visualizar"]', 0, @p2, @p2)`,
+        [perfilId, PERFIL_PONTE, new Date()],
+      );
+      await execute(`update managed_users set profile_id = @p0 where login = @p1`, [
+        perfilId,
+        LOGIN_2,
+      ]);
+      const ouvinteB = await ouvirEventos("b", segunda.cookie);
+      // Contraprova: o usuário 1 (outro perfil), também em B, NÃO deve receber.
+      const ouvinteOutro = await ouvirEventos("b", cookie);
+      try {
+        const espontaneo = await esperarEvento(
+          ouvinteB.recebidos,
+          EVENTO_PERMISSOES_E2E,
+          Date.now(),
+          3000,
+        );
+        diga(espontaneo === null, "sem mudança, a sessão em B não recebe aviso de permissão");
+
+        const desde = Date.now();
+        const salvo = await chamarFuncao<{ id: string }>("a", cookie, "updateProfileAction", {
+          id: perfilId,
+          name: PERFIL_PONTE,
+          description: "roteiro de dois servidores",
+          permissions: ["conexos.visualizar", "conexos.editar"],
+        });
+        diga(salvo.valor?.id === perfilId, "o perfil foi alterado em A", salvo.corpo.slice(0, 300));
+        const aviso = await esperarEvento(ouvinteB.recebidos, EVENTO_PERMISSOES_E2E, desde, 5000);
+        diga(
+          aviso !== null,
+          `a sessão do usuário 2 em B foi avisada em ${aviso ? aviso.em - desde : "—"} ms`,
+          "não chegou em 5 s",
+        );
+        await esperar(2500);
+        diga(
+          !ouvinteOutro.recebidos.some(
+            (um) => um.evento === EVENTO_PERMISSOES_E2E && um.em >= desde,
+          ),
+          "e quem é de outro perfil, conectado em B, não recebeu",
+        );
+      } finally {
+        ouvinteB.fechar();
+        ouvinteOutro.fechar();
+        await apagarSegundaPessoa();
+        await execute(`delete from access_profiles where id = @p0`, [perfilId]).catch(() => {});
+      }
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -2132,6 +2419,7 @@ export const CASOS: Caso[] = [
   ...CASOS_CONFERENCIA,
   ...CASOS_ZERAGEM,
   ...CASOS_EXPORTACAO,
+  ...CASOS_PRESENCA_EVENTOS,
 ];
 
 async function principal(): Promise<void> {
@@ -2198,6 +2486,7 @@ async function principal(): Promise<void> {
     await limparConferencias().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
     await limparExportacoes().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
     await apagarSegundaPessoa().catch(() => {});
+    await execute(`delete from access_profiles where name = @p0`, [PERFIL_PONTE]).catch(() => {});
     await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
     await getPool().then((pool) => pool.close());
   }
