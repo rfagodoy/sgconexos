@@ -20,11 +20,18 @@ let iniciado = false;
 export function atenderRecalculoPendente(): void {
   if (iniciado) return;
   iniciado = true;
-  void atender().catch(async (erro) => {
+  // Com duas máquinas (1.4.36) só uma atende: a outra pula, e o pedido já
+  // estará apagado quando ela precisar dele.
+  void atenderUmaVez().catch(async (erro) => {
     // Será tentado de novo no próximo início do serviço.
     const { registrarErro } = await import("@/lib/log");
     await registrarErro("Recálculo pendente", erro);
   });
+}
+
+async function atenderUmaVez(): Promise<void> {
+  const { comTravaDoBanco } = await import("@/db/trava-do-banco");
+  await comTravaDoBanco("sgconexos-recalculo-pendente", atender);
 }
 
 async function atender(): Promise<void> {

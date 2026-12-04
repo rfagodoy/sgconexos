@@ -1487,6 +1487,131 @@ const CASOS_CONFERENCIA: Caso[] = [
   },
 ];
 
+// ─── Zerar carga e recálculo pendente (1.4.36) ───────────────────────────────
+//
+// Zerar a carga APAGA os dados: o roteiro não a executa de verdade. Planta a
+// linha de `tarefas_avulsas` exatamente como A a deixaria (EXECUTANDO, com
+// dono e prazo) e confere o que B faz com ela. A recuperação de B roda no
+// máximo uma vez por minuto: o roteiro cutuca B por mais que isso.
+
+const CHAVE_ZERAR = "zerar-dados-da-carga";
+
+const lerZeragem = () =>
+  queryOne<{ status: string; dono: string | null; restante_ms: number | null }>(
+    `select status, dono, datediff_big(millisecond, sysdatetimeoffset(), vivo_ate) as restante_ms
+       from tarefas_avulsas where chave = @p0`,
+    [CHAVE_ZERAR],
+  );
+
+/** Planta uma zeragem EXECUTANDO de `dono` com a posse valendo `ms` a partir de agora. */
+async function plantarZeragem(dono: string, ms: number): Promise<void> {
+  await execute(`delete from tarefas_avulsas where chave = @p0`, [CHAVE_ZERAR]);
+  await execute(
+    `insert into tarefas_avulsas (chave, status, processo, usuario, usuario_nome, dono, vivo_ate)
+     values (@p0, N'EXECUTANDO', N'e2e', @p1, N'E2E', @p2, dateadd(millisecond, @p3, sysdatetimeoffset()))`,
+    [CHAVE_ZERAR, LOGIN, dono, ms],
+  );
+}
+
+const CASOS_ZERAGEM: Caso[] = [
+  {
+    nome: "zeragem rodando em A, B sobe: continua EXECUTANDO com o dono de A (e a recuperação de B funciona de fato)",
+    async rodar({ pagina }) {
+      await largarTela(pagina);
+      try {
+        await plantarZeragem("no-a:1:xxxxxx", 30 * 60_000);
+        await resubir("b");
+        await cutucarPor(["b"], 15_000);
+        const depois = await lerZeragem();
+        diga(
+          depois?.status === "EXECUTANDO" && depois.dono === "no-a:1:xxxxxx",
+          "B subiu e a zeragem de A continua EXECUTANDO, com o dono de A",
+          JSON.stringify(depois),
+        );
+        // A importação segue travada: a trava é ter uma zeragem EXECUTANDO.
+        diga(depois?.status === "EXECUTANDO", "a importação segue travada pela zeragem");
+        // Contraprova: com a posse vencida, a MESMA recuperação de B a marca
+        // FALHOU (senão o "continua EXECUTANDO" acima poderia ser vazio).
+        await execute(
+          `update tarefas_avulsas set vivo_ate = dateadd(minute, -1, sysdatetimeoffset()) where chave = @p0`,
+          [CHAVE_ZERAR],
+        );
+        const falhou = await esperarQue(async () => {
+          await cutucar("b");
+          return (await lerZeragem())?.status === "FALHOU";
+        }, 150_000);
+        diga(falhou, "vencida a posse, a recuperação de B a marca FALHOU");
+      } finally {
+        await execute(`delete from tarefas_avulsas where chave = @p0`, [CHAVE_ZERAR]);
+      }
+    },
+  },
+  {
+    nome: "A morre no meio da zeragem: B só a marca FALHOU depois do prazo",
+    async rodar() {
+      try {
+        // Posse de A valendo 15 s (o prazo do roteiro é 20 s).
+        await plantarZeragem("no-a:1:xxxxxx", 15_000);
+        const restante = Number((await lerZeragem())?.restante_ms ?? 0);
+        const inicio = Date.now();
+        const vistos: { t: number; status: string | null }[] = [];
+        const falhou = await esperarQue(async () => {
+          await cutucar("b");
+          const estado = await lerZeragem();
+          vistos.push({ t: Date.now() - inicio, status: estado?.status ?? null });
+          return estado?.status === "FALHOU";
+        }, 150_000);
+        const cedo = vistos.filter(
+          (visto) => visto.t < restante - 1500 && visto.status !== "EXECUTANDO",
+        );
+        diga(
+          cedo.length === 0,
+          "enquanto a posse valia, B deixou EXECUTANDO",
+          JSON.stringify(cedo),
+        );
+        diga(falhou, "vencido o prazo, B marcou FALHOU", JSON.stringify(vistos.slice(-2)));
+      } finally {
+        await execute(`delete from tarefas_avulsas where chave = @p0`, [CHAVE_ZERAR]);
+      }
+    },
+  },
+  {
+    nome: "recálculo pendente com as duas subindo juntas: atendido uma vez só",
+    async rodar({ pagina }) {
+      const motivo = "e2e dois servidores - recalculo";
+      await largarTela(pagina);
+      await Promise.all([matar("a"), matar("b")]);
+      try {
+        await execute(`delete from recalculos_pendentes where motivo = @p0`, [motivo]);
+        await execute(`insert into recalculos_pendentes (motivo) values (@p0)`, [motivo]);
+        await Promise.all([subir("a"), subir("b")]);
+        // A primeira requisição de cada servidor dispara o atendimento, ao mesmo tempo.
+        await Promise.all([cutucar("a"), cutucar("b")]);
+        const atendido = await esperarQue(
+          async () =>
+            Number(
+              (
+                await queryOne<{ n: number }>(
+                  `select count(*) as n from recalculos_pendentes where motivo = @p0`,
+                  [motivo],
+                )
+              )?.n,
+            ) === 0,
+          10 * 60_000,
+        );
+        diga(atendido, "o pedido foi atendido e apagado");
+        await esperar(3000);
+        const inicios =
+          contarEvento("a", "recalculo_pendente.inicio") +
+          contarEvento("b", "recalculo_pendente.inicio");
+        diga(inicios === 1, "um recálculo só começou (A ou B)", `${inicios} começaram`);
+      } finally {
+        await execute(`delete from recalculos_pendentes where motivo = @p0`, [motivo]);
+      }
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -1514,6 +1639,7 @@ export const CASOS: Caso[] = [
   ...CASOS_IMPORTACAO,
   ...CASOS_DESFAZER,
   ...CASOS_CONFERENCIA,
+  ...CASOS_ZERAGEM,
 ];
 
 async function principal(): Promise<void> {
