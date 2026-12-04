@@ -1052,6 +1052,7 @@ async function chamarFuncao<T>(
   nome: string,
   dados?: unknown,
   metodo: "GET" | "POST" = "POST",
+  cabecalhos: Record<string, string> = {},
 ): Promise<{ status: number; valor: T | null; corpo: string }> {
   const { fromCrossJSON, toJSONAsync } = await import("seroval");
   const carga =
@@ -1060,6 +1061,7 @@ async function chamarFuncao<T>(
   const headers: Record<string, string> = {
     "x-tsr-serverFn": "true",
     accept: "application/json",
+    ...cabecalhos,
   };
   const init: RequestInit = { method: metodo, headers };
   if (metodo === "GET") {
@@ -2440,6 +2442,68 @@ const CASOS_PRESENCA_EVENTOS: Caso[] = [
   },
 ];
 
+// ─── Login (1.4.36) ──────────────────────────────────────────────────────────
+
+/** Endereço de mentira (documentação, RFC 5737) que o roteiro faz passar por cliente. */
+const IP_LOGIN_E2E = "203.0.113.77";
+const IP_LOGIN_OUTRO_E2E = "203.0.113.78";
+
+const CASOS_LOGIN: Caso[] = [
+  {
+    nome: "login: 20 senhas erradas alternando A e B com o mesmo IP, a 21ª é recusada nos dois",
+    async rodar() {
+      const tentar = async (lado: Lado, ip: string, indice: number) =>
+        (
+          await chamarFuncao<unknown>(
+            lado,
+            "",
+            "loginAction",
+            { username: `nao-existe-e2e-${indice}`, password: "errada" },
+            "POST",
+            { "x-forwarded-for": ip },
+          )
+        ).status;
+      await execute(`delete from tentativas_login_ip where ip in (@p0, @p1)`, [
+        IP_LOGIN_E2E,
+        IP_LOGIN_OUTRO_E2E,
+      ]);
+      try {
+        // Contraprova: enquanto não chega a 20, a recusa é "senha inválida" (403), não o limite.
+        const antes: number[] = [];
+        for (let i = 0; i < 20; i++) antes.push(await tentar(i % 2 ? "b" : "a", IP_LOGIN_E2E, i));
+        diga(
+          antes.every((status) => status === 403),
+          "as 20 primeiras (alternando A e B) são recusadas como senha inválida (403)",
+          antes.join(","),
+        );
+        const [contagem] = await query<{ falhas: number }>(
+          `select falhas from tentativas_login_ip where ip = @p0`,
+          [IP_LOGIN_E2E],
+        );
+        diga(
+          contagem?.falhas === 20,
+          "o banco contou 20 falhas, somando A e B",
+          `${contagem?.falhas}`,
+        );
+        diga(
+          (await tentar("a", IP_LOGIN_E2E, 21)) === 429,
+          "a 21ª em A é recusada pelo limite (429)",
+        );
+        diga((await tentar("b", IP_LOGIN_E2E, 22)) === 429, "a 22ª em B também (429)");
+        diga(
+          (await tentar("b", IP_LOGIN_OUTRO_E2E, 23)) === 403,
+          "outro IP não é afetado (403, e não 429)",
+        );
+      } finally {
+        await execute(`delete from tentativas_login_ip where ip in (@p0, @p1)`, [
+          IP_LOGIN_E2E,
+          IP_LOGIN_OUTRO_E2E,
+        ]);
+      }
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -2470,6 +2534,7 @@ export const CASOS: Caso[] = [
   ...CASOS_ZERAGEM,
   ...CASOS_EXPORTACAO,
   ...CASOS_PRESENCA_EVENTOS,
+  ...CASOS_LOGIN,
 ];
 
 async function principal(): Promise<void> {

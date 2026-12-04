@@ -180,6 +180,7 @@ export function ErrosTab() {
                   <th className="px-2 py-2 font-medium">Última vez</th>
                   <th className="px-2 py-2 text-right font-medium">Vezes</th>
                   <th className="px-2 py-2 font-medium">Usuário</th>
+                  <th className="px-2 py-2 font-medium">Servidor</th>
                   <th className="px-2 py-2 font-medium">Onde</th>
                   <th className="px-2 py-2 font-medium">Mensagem</th>
                 </tr>
@@ -224,6 +225,12 @@ export function ErrosTab() {
                           {grupo.usuario ?? "—"}
                           {grupo.usuarios > 1 && (
                             <span className="text-muted-foreground"> +{grupo.usuarios - 1}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-0.5">
+                          {grupo.servidor ?? "—"}
+                          {grupo.servidores > 1 && (
+                            <span className="text-muted-foreground"> +{grupo.servidores - 1}</span>
                           )}
                         </td>
                         <td
@@ -301,6 +308,7 @@ function DetalheGrupo({ grupo, dias }: { grupo: GrupoErros; dias: number }) {
                 >
                   {fmt(ocorrencia.quando)}
                   {grupo.usuarios > 1 && ocorrencia.usuario && ` · ${ocorrencia.usuario}`}
+                  {grupo.servidores > 1 && ocorrencia.servidor && ` · ${ocorrencia.servidor}`}
                 </span>
               ))}
             </div>

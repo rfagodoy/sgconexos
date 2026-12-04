@@ -106,16 +106,24 @@ export function avisarSegredoIlegivel(qual: string, motivo: string): void {
     const { registrar } = await import("@/lib/log");
     registrar("aviso", "segredos.ilegivel", { qual, motivo });
     const { execute } = await import("@/db/client");
+    const { nomeInstancia } = await import("@/lib/instancia");
     await execute(
       `if not exists (select 1 from erros_sistema
                        where origem = @p0 and mensagem = @p1
                          and quando > dateadd(day, -1, sysdatetimeoffset()))
-         insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel)
-         values (@p0, @p1, @p2, N'(sistema)', 'alerta')`,
+       begin
+         if col_length('dbo.erros_sistema','servidor') is not null
+           insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel, servidor)
+           values (@p0, @p1, @p2, N'(sistema)', 'alerta', @p3)
+         else
+           insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel)
+           values (@p0, @p1, @p2, N'(sistema)', 'alerta')
+       end`,
       [
         "Segredos",
         `Não foi possível ler ${qual}: ${motivo}. Informe o valor de novo em Administração › Configurações.`,
         null,
+        nomeInstancia(),
       ],
     );
   })().catch(() => {});

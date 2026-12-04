@@ -127,7 +127,7 @@ export const loginAction = createServerFn({ method: "POST" })
     const { ipDoCliente, esperaDoIp, registrarFalhaDoIp } =
       await import("@/lib/auth/limite-por-ip");
     const ip = ipDoCliente();
-    const esperaIp = esperaDoIp(ip);
+    const esperaIp = await esperaDoIp(ip);
     if (esperaIp !== null) {
       recusar(
         429,
@@ -187,7 +187,7 @@ export const loginAction = createServerFn({ method: "POST" })
     // resposta e o tempo denunciariam quais logins são válidos.
     const senhaConfere = await bcrypt.compare(data.password, user?.passwordHash ?? HASH_DUMMY);
     if (!user || !senhaConfere) {
-      registrarFalhaDoIp(ip);
+      await registrarFalhaDoIp(ip);
       await registrarFalhaLogin(login);
       recusar(403, "Usuário ou senha inválidos.");
     }

@@ -79,8 +79,14 @@ async function conferir(): Promise<void> {
   await execute(
     `if not exists (select 1 from erros_sistema
                      where origem = @p0 and quando > dateadd(day, -1, sysdatetimeoffset()))
-       insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel)
-       values (@p0, @p1, @p2, N'(sistema)', 'alerta')`,
-    [ORIGEM, mensagem, aMais.join("\n")],
+     begin
+       if col_length('dbo.erros_sistema','servidor') is not null
+         insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel, servidor)
+         values (@p0, @p1, @p2, N'(sistema)', 'alerta', @p3)
+       else
+         insert into erros_sistema (origem, mensagem, detalhe, usuario, nivel)
+         values (@p0, @p1, @p2, N'(sistema)', 'alerta')
+     end`,
+    [ORIGEM, mensagem, aMais.join("\n"), (await import("@/lib/instancia")).nomeInstancia()],
   );
 }

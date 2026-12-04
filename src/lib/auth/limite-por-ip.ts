@@ -4,25 +4,85 @@
  * O bloqueio por conta (5 erros, 15 min, `bloqueioEmMinutos`) não impede quem
  * tenta UMA senha comum em muitos logins diferentes: cada conta gasta uma
  * tentativa só. Aqui conta-se por IP: passadas 20 falhas em 15 minutos, aquele
- * endereço espera. Fica em memória: o serviço é um processo só, e reiniciá-lo
- * zerar a contagem é aceitável.
+ * endereço espera.
+ *
+ * (1.4.36) A contagem mora no banco (`tentativas_login_ip`, migração 059), e
+ * não mais na memória: com duas máquinas atrás do balanceador, cada uma teria
+ * a sua e o limite dobraria. O prazo vale pelo relógio do banco.
  *
  * Atrás do nginx/IIS a conexão vem de 127.0.0.1; o endereço real é o ÚLTIMO
  * do `X-Forwarded-For` (o que o proxy acrescentou). Só se confia no cabeçalho
  * quando a conexão é local — de fora, ele seria forjado para escapar do limite.
+ * (1.4.36) Atrás do balanceador a conexão vem do IP DELE: `SG_PROXIES_CONFIAVEIS`
+ * (IPs e CIDRs separados por vírgula) o inclui na confiança. Sem a variável,
+ * vale só o loopback, como sempre.
  */
+import { BlockList, isIP } from "node:net";
 import { getRequestHeader, getRequestIP } from "@tanstack/react-start/server";
+import { execute, query } from "@/db/client";
 
 const JANELA_MS = 15 * 60_000;
 const MAXIMO_FALHAS = 20;
 const LOCAIS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
-const falhas = new Map<string, { n: number; desde: number }>();
+/** `::ffff:10.1.2.3` vira `10.1.2.3`, para casar com entradas IPv4. */
+function semMapeamento(ip: string): string {
+  const mapeado = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  return mapeado ? mapeado[1] : ip;
+}
+
+const listas = new Map<string, BlockList>();
+let avisouEntradaInvalida = false;
+
+function montarLista(lista: string): BlockList {
+  const bloco = new BlockList();
+  for (const bruta of lista.split(",")) {
+    const entrada = bruta.trim();
+    if (!entrada) continue;
+    try {
+      const [endereco, prefixo] = entrada.split("/");
+      const familia = isIP(semMapeamento(endereco));
+      if (!familia) throw new Error("endereço inválido");
+      const tipo = familia === 4 ? "ipv4" : "ipv6";
+      if (prefixo === undefined) bloco.addAddress(semMapeamento(endereco), tipo);
+      else {
+        if (!/^\d+$/.test(prefixo)) throw new Error("prefixo inválido");
+        bloco.addSubnet(semMapeamento(endereco), Number(prefixo), tipo);
+      }
+    } catch {
+      // Entrada inválida não derruba o login: é ignorada, e avisada uma vez.
+      if (!avisouEntradaInvalida) {
+        avisouEntradaInvalida = true;
+        console.warn(
+          JSON.stringify({
+            nivel: "aviso",
+            evento: "login.proxy_confiavel_invalido",
+            entrada,
+          }),
+        );
+      }
+    }
+  }
+  return bloco;
+}
+
+/** O IP direto da conexão é de um proxy em que se confia o `X-Forwarded-For`? */
+export function ipConfiavel(direto: string, lista: string): boolean {
+  if (LOCAIS.has(direto)) return true;
+  const ip = semMapeamento(direto);
+  const familia = isIP(ip);
+  if (!familia || !lista.trim()) return false;
+  let bloco = listas.get(lista);
+  if (!bloco) listas.set(lista, (bloco = montarLista(lista)));
+  return bloco.check(ip, familia === 4 ? "ipv4" : "ipv6");
+}
 
 export function ipDoCliente(): string {
-  const direto = getRequestIP() ?? "";
+  // `start-server.mjs` informa o endereço da conexão num cabeçalho próprio (a
+  // `Request` que entrega não leva o socket); `getRequestIP()` é o reserva.
+  const direto = getRequestHeader("x-sg-ip-direto") || (getRequestIP() ?? "");
   const encaminhado = getRequestHeader("x-forwarded-for");
-  if (LOCAIS.has(direto) && encaminhado) {
+  if (encaminhado && ipConfiavel(direto, process.env.SG_PROXIES_CONFIAVEIS ?? "")) {
     const partes = encaminhado
       .split(",")
       .map((parte) => parte.trim())
@@ -33,24 +93,45 @@ export function ipDoCliente(): string {
 }
 
 /** Minutos de espera, ou `null` se o endereço pode tentar. */
-export function esperaDoIp(ip: string): number | null {
-  const registro = falhas.get(ip);
+export async function esperaDoIp(ip: string): Promise<number | null> {
+  const [registro] = await query<{ falhas: number; passou: number }>(
+    `select falhas, datediff_big(millisecond, desde, sysdatetimeoffset()) as passou
+       from tentativas_login_ip where ip = @p0`,
+    [ip.slice(0, 64)],
+  );
   if (!registro) return null;
-  const passou = Date.now() - registro.desde;
-  if (passou > JANELA_MS) {
-    falhas.delete(ip);
-    return null;
-  }
-  return registro.n >= MAXIMO_FALHAS ? Math.ceil((JANELA_MS - passou) / 60_000) : null;
+  const passou = Number(registro.passou);
+  if (passou > JANELA_MS) return null;
+  return registro.falhas >= MAXIMO_FALHAS ? Math.ceil((JANELA_MS - passou) / 60_000) : null;
 }
 
-export function registrarFalhaDoIp(ip: string): void {
-  const agora = Date.now();
-  const registro = falhas.get(ip);
-  if (!registro || agora - registro.desde > JANELA_MS) falhas.set(ip, { n: 1, desde: agora });
-  else registro.n++;
-  // Não deixa o mapa crescer sem fim com endereços antigos.
-  if (falhas.size > 10_000)
-    for (const [chave, entrada] of falhas)
-      if (agora - entrada.desde > JANELA_MS) falhas.delete(chave);
+let gravacoes = 0;
+
+/** Conta uma falha, numa instrução só (duas máquinas não perdem contagem). */
+export async function registrarFalhaDoIp(ip: string): Promise<void> {
+  await execute(
+    `merge tentativas_login_ip with (holdlock) as t
+     using (select @p0 as ip) as s on t.ip = s.ip
+     when matched then update set
+       falhas = case when datediff_big(millisecond, t.desde, sysdatetimeoffset()) > ${JANELA_MS}
+                     then 1 else t.falhas + 1 end,
+       desde  = case when datediff_big(millisecond, t.desde, sysdatetimeoffset()) > ${JANELA_MS}
+                     then sysdatetimeoffset() else t.desde end
+     when not matched then insert (ip, falhas, desde) values (@p0, 1, sysdatetimeoffset());`,
+    [ip.slice(0, 64)],
+  );
+  // Faxina dos endereços antigos, de vez em quando e por uma máquina só.
+  if (++gravacoes % 50 === 1) {
+    try {
+      const { comTravaDoBanco } = await import("@/db/trava-do-banco");
+      await comTravaDoBanco("sgconexos-faxina-tentativas-login", async () => {
+        await execute(
+          `delete from tentativas_login_ip
+            where desde < dateadd(millisecond, -${JANELA_MS}, sysdatetimeoffset())`,
+        );
+      });
+    } catch {
+      // Faxina é conveniência: falhar não pode atrapalhar o login.
+    }
+  }
 }

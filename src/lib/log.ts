@@ -156,15 +156,23 @@ export async function registrarErro(
     pilha: comoErro.stack,
   });
   try {
+    // (1.4.36) `servidor`: qual máquina registrou; sem a coluna (migração 059
+    // ainda não rodou), grava como antes.
+    const { nomeInstancia } = await import("@/lib/instancia");
     await execute(
-      `insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
-       values (@p0, @p1, @p2, @p3, @p4)`,
+      `if col_length('dbo.erros_sistema','servidor') is not null
+         insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, servidor)
+         values (@p0, @p1, @p2, @p3, @p4, @p5)
+       else
+         insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
+         values (@p0, @p1, @p2, @p3, @p4)`,
       [
         origem.slice(0, 200),
         (comoErro.message || comoErro.name || "Erro sem mensagem").slice(0, 2000),
         comoErro.stack ?? null,
         extra.usuario ?? null,
         extra.contexto ? JSON.stringify(extra.contexto) : null,
+        nomeInstancia(),
       ],
     );
     // Limpeza de vez em quando, e não numa tarefa agendada: o volume é pequeno

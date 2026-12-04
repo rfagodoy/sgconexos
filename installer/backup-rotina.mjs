@@ -44,6 +44,7 @@ import {
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { hostname } from "node:os";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -224,6 +225,15 @@ export const ALERTA_SEM_CONFERENCIA =
   "conferência completa, peça ao administrador do SQL Server para dar o papel dbcreator ao " +
   "login do sistema; sem isso, este alerta se repete a cada backup.";
 
+/**
+ * Mesmo nome que nomeInstancia() (src/lib/instancia.ts) dá ao sistema: este
+ * script não enxerga src/, então repete a regra (1.4.36).
+ */
+function nomeDaMaquina() {
+  const bruto = (process.env.SG_NOME_INSTANCIA ?? "").trim() || hostname();
+  return bruto.replace(/[^A-Za-z0-9.-]/g, "-").slice(0, 60) || "servidor";
+}
+
 async function registrar(pool, nivel, mensagem, pilha, contexto) {
   try {
     await pool
@@ -232,13 +242,21 @@ async function registrar(pool, nivel, mensagem, pilha, contexto) {
       .input("m", mensagem.slice(0, 2000))
       .input("d", pilha ?? null)
       .input("c", contexto ? JSON.stringify(contexto) : null)
+      .input("s", nomeDaMaquina())
       // Sem a coluna `nivel` (banco ainda sem a migração 033), grava como antes.
       .query(
         `if object_id('dbo.erros_sistema','U') is not null
          begin
            if col_length('dbo.erros_sistema','nivel') is not null
-             insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel)
-             values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n)
+           begin
+             -- (1.4.36) servidor, quando a migração 059 já rodou.
+             if col_length('dbo.erros_sistema','servidor') is not null
+               insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel, servidor)
+               values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n, @s)
+             else
+               insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel)
+               values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n)
+           end
            else
              insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
              values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c)

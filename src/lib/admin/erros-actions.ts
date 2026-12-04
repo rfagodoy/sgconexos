@@ -29,6 +29,10 @@ export interface GrupoErros {
   /** Quem estava usando na mais recente; `usuarios` diz se houve outros. */
   usuario: string | null;
   usuarios: number;
+  /** Máquina que registrou a mais recente (1.4.36); `null` nas linhas antigas. */
+  servidor: string | null;
+  /** Quantas máquinas distintas registraram o grupo. */
+  servidores: number;
   detalhe: string | null;
   contexto: string | null;
 }
@@ -42,6 +46,7 @@ export interface OcorrenciaErro {
   id: string;
   quando: string;
   usuario: string | null;
+  servidor: string | null;
   contexto: string | null;
 }
 
@@ -92,20 +97,24 @@ export const listarErrosSistema = createServerFn({ method: "POST" })
           ultima: Date;
           usuario: string | null;
           usuarios: number;
+          servidor: string | null;
+          servidores: number;
           detalhe: string | null;
           contexto: string | null;
         }>(
           `with f as (select * from erros_sistema where ${ondeNivel}),
                 g as (select nivel, origem, mensagem, count(*) as vezes,
                              min(quando) as primeira, max(quando) as ultima,
-                             count(distinct usuario) as usuarios
+                             count(distinct usuario) as usuarios,
+                             count(distinct servidor) as servidores
                         from f group by nivel, origem, mensagem),
-                r as (select id, nivel, origem, mensagem, usuario, detalhe, contexto,
+                r as (select id, nivel, origem, mensagem, usuario, servidor, detalhe, contexto,
                              row_number() over (partition by nivel, origem, mensagem
                                                 order by quando desc, id desc) as rn
                         from f)
            select top (${LIMITE_GRUPOS}) r.id, g.nivel, g.origem, g.mensagem, g.vezes,
-                  g.primeira, g.ultima, r.usuario, g.usuarios, r.detalhe, r.contexto
+                  g.primeira, g.ultima, r.usuario, g.usuarios, r.servidor, g.servidores,
+                  r.detalhe, r.contexto
              from g
              join r on r.nivel = g.nivel and r.origem = g.origem
                    and r.mensagem = g.mensagem and r.rn = 1
@@ -137,6 +146,7 @@ export const listarErrosSistema = createServerFn({ method: "POST" })
           id: String(linha.id),
           vezes: Number(linha.vezes),
           usuarios: Number(linha.usuarios),
+          servidores: Number(linha.servidores),
           primeira: new Date(linha.primeira).toISOString(),
           ultima: new Date(linha.ultima).toISOString(),
         })),
@@ -160,9 +170,10 @@ export const listarOcorrenciasErro = createServerFn({ method: "POST" })
       id: number;
       quando: Date;
       usuario: string | null;
+      servidor: string | null;
       contexto: string | null;
     }>(
-      `select top (${LIMITE_OCORRENCIAS}) id, quando, usuario, contexto
+      `select top (${LIMITE_OCORRENCIAS}) id, quando, usuario, servidor, contexto
          from erros_sistema
         where quando >= dateadd(day, -@p0, sysdatetimeoffset())
           and nivel = @p1 and origem = @p2 and mensagem = @p3

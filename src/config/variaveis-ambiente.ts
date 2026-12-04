@@ -433,6 +433,22 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     desdeVersao: "1.4.36",
   },
   {
+    nome: "SG_PROXIES_CONFIAVEIS",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "10.1.0.5, 10.1.0.6/32",
+    comentada: true,
+    descricao: "IPs ou CIDRs do balanceador em que se confia o X-Forwarded-For (padrão: só local).",
+    detalhe: [
+      "Com dois servidores atrás de um balanceador (1.4.36), toda conexão chega com o",
+      "IP DELE; sem esta lista, o limite de 20 senhas erradas por endereço contaria",
+      "todo mundo como um só. Separe por vírgula. Entradas inválidas são ignoradas.",
+    ],
+    destinos: ["modelo-manual"],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
+  {
     nome: "SG_PRAZO_DONO_MS",
     obrigatoria: false,
     padrao: null,

@@ -422,6 +422,11 @@ const servidorHttp = http
     const numeroDaRequisicao = String(++requisicoes);
     SINAIS_DE_DESISTENCIA.set(numeroDaRequisicao, desistencia.signal);
     headers.set("x-sg-requisicao", numeroDaRequisicao);
+    // O endereço da CONEXÃO (1.4.36). Este servidor entrega a aplicação uma
+    // `Request` crua, sem o socket: `getRequestIP()` volta vazio, e o limite de
+    // login por IP via todo mundo como um endereço só. Sempre sobrescrito aqui:
+    // o que o navegador mandar com esse nome não vale.
+    headers.set("x-sg-ip-direto", req.socket.remoteAddress ?? "");
     res.on("close", () => {
       if (!res.writableEnded) desistencia.abort();
       // Fica mais um pouco: a aplicação ainda pode perguntar por ele entre uma
