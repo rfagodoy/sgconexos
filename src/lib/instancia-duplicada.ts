@@ -17,6 +17,11 @@
  * Barato: uma consulta por minuto, no máximo, disparada pelas requisições;
  * para de olhar depois de avisar. O alerta em Administração › Erros vale um por
  * dia, como os outros alertas do sistema.
+ *
+ * Premissa: o `prazoMs()` é o mesmo em todos os processos. `SG_PRAZO_DONO_MS` é
+ * só de teste; com valores diferentes entre os processos o aviso fica cego
+ * (a janela de "renovado há pouco" não bate com o ritmo do outro), então um
+ * e2e que passa em silêncio não prova que a configuração está certa.
  */
 import { execute, query } from "@/db/client";
 import { instancia, nomeInstancia } from "@/lib/instancia";

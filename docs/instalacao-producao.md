@@ -524,6 +524,8 @@ Peça à equipe de rede para confirmar que o NetScaler **acrescenta** o endereç
 
 Se o log do sistema (`logs\sgconexos-AAAA-MM-DD.log`) tiver a linha `login.ip_parece_proxy`, a configuração acima está errada: o IP do balanceador falta em `SG_PROXIES_CONFIAVEIS`, ou o `X-Forwarded-For` não chega como esperado. A linha aparece uma vez a cada início do serviço e traz o IP da conexão e o `X-Forwarded-For` recebidos: confira o IP do NetScaler na lista e reinicie o serviço.
 
+A **ausência** dessa linha **não prova** que a configuração está certa: ela só aparece quando o sistema reconhece o erro. A confirmação da equipe de rede (o NetScaler acrescenta o endereço ao `X-Forwarded-For`) é a verificação de verdade.
+
 ### F.4 Atualizar com duas máquinas
 
 As duas máquinas precisam rodar a **mesma versão**: uma máquina com a versão antiga, no banco já atualizado, pode gravar dados no formato velho. Atualize sempre nesta ordem:
