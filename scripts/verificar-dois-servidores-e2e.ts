@@ -2641,7 +2641,10 @@ const CASOS_REVISAO_FINAL: Caso[] = [
         );
         // Renovado há 3 minutos: não é "vivo agora".
         await plantar(3 * 60_000);
-        diga((await procurarNomeDuplicado()) === null, "renovado há 3 min (antes da primeira passada) não é acusado");
+        diga(
+          (await procurarNomeDuplicado()) === null,
+          "renovado há 3 min (antes da primeira passada) não é acusado",
+        );
         // Agora um processo VIVO com o meu nome renova a posse.
         await plantar();
         const achado = await procurarNomeDuplicado();
