@@ -626,13 +626,13 @@ export const liberarImportacao = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { avisarImportacaoMudou } = await import("./import-servidor");
     await exigirPermissao("administracao.acessar");
-    // A posse sai junto (1.4.36): quem ainda estiver aplicando (ou desfazendo)
-    // esta carga percebe no próximo pulso e para, em vez de seguir gravando
-    // num sistema que o administrador já devolveu.
-    const alteradas = await execute(
-      `update conexos_import set trava_ate = null, dono = null, vivo_ate = null where id = @p0`,
-      [data.importId],
-    );
+    // Só a trava (1.4.36: `dono`/`vivo_ate` ficam). Liberar nunca parou uma
+    // aplicação viva; e tirar a posse dela deixaria a outra máquina marcá-la
+    // como interrompida — e alguém desfazê-la pela tela — com ela ainda
+    // gravando, porque as etapas sem lote não têm ponto de parada.
+    const alteradas = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
+      data.importId,
+    ]);
     await avisarImportacaoMudou();
     return { ok: alteradas > 0 };
   });

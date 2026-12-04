@@ -555,21 +555,54 @@ const CASOS_IMPORTACAO: Caso[] = [
     },
   },
   {
-    nome: "a Administração libera a trava durante a aplicação: A para e a carga não vira APLICADA",
+    nome: "a Administração libera a trava durante a aplicação: B não a toma por órfã e ela termina APLICADA",
     async rodar({ cookie, pagina }) {
+      const antes = await contarConexos();
       const carga = await iniciarCarga(pagina, "a4");
       const liberou = await chamarComo("b", cookie, carga.pedido, "liberarImportacao");
       diga(liberou.status === 200, "a liberação foi aceita (em B)", `${liberou.status}`);
       const solta = await lerCarga(carga.importId);
-      diga(solta?.dono === null, "a liberação tirou o dono da carga", String(solta?.dono));
+      // Liberar solta só a trava, como até a 1.4.35: a posse de A continua.
+      diga(!!solta?.dono, "a liberação não tirou o dono da carga", String(solta?.dono));
+      const fim = await acompanhar("b", cookie, carga);
+      diga(
+        fim.vistos.every((visto) => visto.status === "APLICANDO" || visto.status === "APLICADA"),
+        "com a posse de A viva, B nunca a marcou como interrompida",
+        JSON.stringify(fim.vistos.filter((visto) => visto.status !== "APLICANDO")),
+      );
+      diga(fim.status === "APLICADA", "a carga terminou APLICADA", String(fim.status));
+      const depois = await contarConexos();
+      diga(
+        depois === antes + LINHAS_CARGA,
+        "todos os conexos ficaram",
+        `antes ${antes}, depois ${depois}`,
+      );
+      await limparCargas();
+    },
+  },
+  {
+    nome: "outro processo toma a posse durante a aplicação: A para, a carga não vira APLICADA e B não a toca",
+    async rodar({ cookie, pagina }) {
+      const carga = await iniciarCarga(pagina, "a6");
+      // Um dono de outra máquina, vivo por 30 min: é o que A veria se o banco
+      // tivesse ficado fora além do prazo e a outra máquina tivesse assumido.
+      await execute(
+        `update conexos_import
+            set dono = N'outro:1:xxxxxx', vivo_ate = dateadd(minute, 30, sysdatetimeoffset())
+          where id = @p0 and status = 'APLICANDO'`,
+        [carga.importId],
+      );
       // A percebe no próximo pulso (prazo de 20 s → pulso a cada ~7 s) e para
       // no próximo ponto de checagem. Parou = o número de conexos não muda
-      // por 20 s seguidos.
+      // por 20 s seguidos. Enquanto isso B lê o andamento, como a varredura.
+      const vistos: (string | null)[] = [];
       let ultimo = -1;
       let parado = 0;
       const limite = Date.now() + 10 * 60_000;
       while (parado < 4 && Date.now() < limite) {
         await esperar(5000);
+        await chamarComo("b", cookie, carga.pedido).catch(() => {});
+        vistos.push((await lerCarga(carga.importId))?.status ?? null);
         const agora = Number(
           (await queryOne<{ n: number }>(`select count(*) as n from conexos with (nolock)`))?.n,
         );
@@ -577,10 +610,17 @@ const CASOS_IMPORTACAO: Caso[] = [
         ultimo = agora;
       }
       diga(parado >= 4, "A parou de gravar");
-      // A própria tela de A lê o andamento; aqui B também lê, como a varredura.
-      await chamarComo("b", cookie, carga.pedido).catch(() => {});
       const final = await lerCarga(carga.importId);
-      diga(final?.status !== "APLICADA", "a carga não ficou APLICADA", String(final?.status));
+      diga(
+        vistos.every((status) => status === "APLICANDO") && final?.status === "APLICANDO",
+        "a carga não ficou APLICADA e B não a marcou nem desfez (o dono novo está vivo)",
+        `${vistos.join(", ")} → ${final?.status}`,
+      );
+      diga(
+        final?.dono === "outro:1:xxxxxx",
+        "a posse continua com quem a tomou",
+        String(final?.dono),
+      );
       await limparCargas();
     },
   },
@@ -672,9 +712,15 @@ async function principal(): Promise<void> {
       anonima.url(),
     );
 
-    // `E2E_CASOS=trecho` roda só os casos cujo nome contém o trecho.
-    const filtro = (process.env.E2E_CASOS ?? "").trim();
-    for (const caso of CASOS.filter((um) => !filtro || um.nome.includes(filtro))) {
+    // `E2E_CASOS=trecho|outro` roda só os casos cujo nome contém um dos trechos.
+    const filtros = (process.env.E2E_CASOS ?? "")
+      .split("|")
+      .map((trecho) => trecho.trim())
+      .filter(Boolean);
+    const escolhidos = CASOS.filter(
+      (um) => !filtros.length || filtros.some((trecho) => um.nome.includes(trecho)),
+    );
+    for (const caso of escolhidos) {
       console.log(`\n${caso.nome}`);
       try {
         await caso.rodar({ cookie: sessao.cookie, pagina: sessao.pagina });

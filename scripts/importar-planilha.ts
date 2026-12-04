@@ -173,8 +173,8 @@ if (pf.bloqueios.length) {
 //
 // 1.4.36: o roteiro grava também o DONO (`script:<máquina>:<pid>`) e o prazo
 // da posse, igual ao da trava, como os servidores fazem. O pulso só renova se
-// o dono ainda é ele: se a Administração liberou a carga (dono nulo), o
-// pulso não a pega de volta, e o roteiro para na próxima etapa sem marcar a
+// o dono ainda é ele: se outro processo tomou a carga (o prazo venceu com o
+// roteiro parado, por exemplo), o pulso não a pega de volta, e o roteiro para na próxima etapa sem marcar a
 // carga como APLICADA. O "script:" na frente nunca casa com o nome de um
 // servidor, então nenhum deles toma a carga por "processo antigo desta
 // máquina".
@@ -224,8 +224,8 @@ pulso.unref();
 const conferirPosse = () => {
   if (!perdeuACarga) return;
   console.error(
-    "\nERRO: a carga deixou de ser deste roteiro (liberada pela Administração, ou o " +
-      "prazo venceu). Parado sem marcar como aplicada.",
+    "\nERRO: a carga deixou de ser deste roteiro (o prazo venceu e outro " +
+      "processo a tomou). Parado sem marcar como aplicada.",
   );
   process.exit(1);
 };
