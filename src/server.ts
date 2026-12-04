@@ -257,10 +257,17 @@ export default {
       .then((modulo) => modulo.recuperarInterrompidas())
       .catch((erro) => avisar("conferencia.recuperacao_falhou", erro));
     // Zerar os dados da carga que um processo anterior deixou "executando"
-    // (1.4.7): vira FALHOU, para a importação destravar. Uma vez por processo.
+    // (1.4.7): vira FALHOU, para a importação destravar. Desde a 1.4.36 sem
+    // dono vivo, e no máximo uma vez por minuto (o prazo da outra pode vencer).
     void import("./lib/admin/zerar-carga")
       .then((modulo) => modulo.recuperarZeragem())
       .catch((erro) => avisar("zerar_carga.recuperacao_falhou", erro));
+    // Outro processo vivo com o mesmo SG_NOME_INSTANCIA (1.4.36): avisa no log
+    // e em Administração › Erros. A primeira passada só anota o relógio; depois,
+    // no máximo uma consulta por minuto, até avisar.
+    void import("./lib/instancia-duplicada")
+      .then((modulo) => modulo.conferirNomeDuplicado())
+      .catch((erro) => avisar("instancia.conferencia_falhou", erro));
     // Banco numa versão mais nova que o sistema instalado (1.4.22): avisa no
     // log e em Administração › Erros. Uma vez por processo.
     void import("./db/versao-do-banco")

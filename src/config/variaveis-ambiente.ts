@@ -427,6 +427,8 @@ export const VARIAVEIS: VariavelAmbiente[] = [
       "Só faz diferença com dois servidores no mesmo banco (1.4.36): cada tarefa",
       "longa grava qual máquina a executa. Deixe ausente, a não ser que as duas",
       "máquinas tenham o mesmo nome. Letras, números, ponto e hífen; o resto vira hífen.",
+      "Dois serviços na MESMA máquina no mesmo banco: um nome diferente em cada .env,",
+      "senão um toma e desfaz o trabalho do outro (o log avisa instancia.nome_duplicado).",
     ],
     destinos: ["modelo-manual"],
     grupo: "ajuste",

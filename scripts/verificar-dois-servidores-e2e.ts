@@ -2542,6 +2542,127 @@ const CASOS_INSTALACAO: Caso[] = [
   },
 ];
 
+// ─── Revisão final da 1.4.36 ─────────────────────────────────────────────────
+//
+// Estes casos chamam a rotina DESTE processo (como uma terceira máquina no
+// mesmo banco): o que se confere é o SQL de verdade, no banco de verdade, sem
+// depender de quando a recuperação de A ou B roda (no máximo a cada 5 min).
+
+const CASOS_REVISAO_FINAL: Caso[] = [
+  {
+    nome: "conferência parada em COLUNAS há mais de 24 h expira (ERRO, planilha apagada); a recente fica",
+    async rodar() {
+      const { recuperar, MSG_COLUNAS_EXPIRADA } =
+        await import("../src/lib/conexos/conferencia/recuperacao");
+      const sufixo = Date.now().toString(36);
+      const velha = `conf-e2e-colunas-velha-${sufixo}`;
+      const nova = `conf-e2e-colunas-nova-${sufixo}`;
+      // `dono` preenchido com `vivo_ate` nulo: sem dono vivo (sqlDonoVivo).
+      const semPrazo = `conf-e2e-colunas-semprazo-${sufixo}`;
+      try {
+        for (const [id, horas, dono] of [
+          [velha, 25, null],
+          [nova, 2, null],
+          [semPrazo, 25, "outro:1:semprz"],
+        ] as const) {
+          await execute(
+            `insert into conferencias (id, usuario, alcance, status, criado_em, dono, vivo_ate)
+             values (@p0, @p1, 'BASE', 'COLUNAS', dateadd(hour, -@p2, sysdatetimeoffset()), @p3, null);
+             insert into conferencias_arquivo (conferencia_id, conteudo, nome)
+             values (@p0, 0x504B0304, N'e2e.xlsx')`,
+            [id, LOGIN, horas, dono],
+          );
+        }
+        await recuperar();
+        const [deVelha, deNova, deSemPrazo] = await Promise.all(
+          [velha, nova, semPrazo].map(lerConferencia),
+        );
+        diga(
+          deVelha?.status === "ERRO" &&
+            deVelha.mensagem === MSG_COLUNAS_EXPIRADA &&
+            Number(deVelha.arquivo) === 0,
+          "a de 25 h virou ERRO, com a mensagem de expirada, e a planilha foi apagada",
+          JSON.stringify({
+            status: deVelha?.status,
+            mensagem: deVelha?.mensagem,
+            arquivo: deVelha?.arquivo,
+          }),
+        );
+        diga(
+          deNova?.status === "COLUNAS" && Number(deNova.arquivo) === 1,
+          "a de 2 h continua em COLUNAS, com a planilha",
+          JSON.stringify({ status: deNova?.status, arquivo: deNova?.arquivo }),
+        );
+        diga(
+          deSemPrazo?.status === "ERRO" && Number(deSemPrazo.arquivo) === 0,
+          "dono preenchido com vivo_ate nulo conta como sem dono vivo (também expirou)",
+          JSON.stringify({ status: deSemPrazo?.status, arquivo: deSemPrazo?.arquivo }),
+        );
+      } finally {
+        await execute(`delete from conferencias where id in (@p0, @p1, @p2)`, [
+          velha,
+          nova,
+          semPrazo,
+        ]);
+      }
+    },
+  },
+  {
+    nome: "mesmo SG_NOME_INSTANCIA em dois processos vivos: avisado (log e um alerta por dia); o morto antes de subir não",
+    async rodar() {
+      const { procurarNomeDuplicado, reiniciarParaTestes } =
+        await import("../src/lib/instancia-duplicada");
+      const { nomeInstancia } = await import("../src/lib/instancia");
+      const { prazoMs } = await import("../src/lib/trava-com-dono");
+      const chave = `e2e-nome-duplicado-${Date.now().toString(36)}`;
+      const outro = `${nomeInstancia()}:${process.pid + 1}:e2edup`;
+      const plantar = (msAntes = 0) =>
+        execute(
+          `delete from tarefas_avulsas where chave = @p0;
+           insert into tarefas_avulsas (chave, status, processo, usuario, usuario_nome, dono, vivo_ate)
+           values (@p0, N'CONCLUIDA', N'e2e', @p1, N'E2E', @p2,
+                   dateadd(millisecond, @p3, sysdatetimeoffset()))`,
+          [chave, LOGIN, outro, prazoMs() - msAntes],
+        );
+      const alertas = () =>
+        queryOne<{ n: number }>(
+          `select count(*) as n from erros_sistema where origem = N'Instância' and detalhe like @p0`,
+          [`%${outro}%`],
+        ).then((linha) => Number(linha?.n ?? 0));
+      try {
+        // O processo antigo desta máquina pulsou e morreu ANTES de este subir.
+        await plantar();
+        await esperar(1500);
+        reiniciarParaTestes();
+        diga((await procurarNomeDuplicado()) === null, "a primeira passada só anota o relógio");
+        diga(
+          (await procurarNomeDuplicado()) === null,
+          "o pulso de antes da primeira passada (processo morto) não é acusado",
+        );
+        // Renovado há 3 minutos: não é "vivo agora".
+        await plantar(3 * 60_000);
+        diga((await procurarNomeDuplicado()) === null, "renovado há 3 min (antes da primeira passada) não é acusado");
+        // Agora um processo VIVO com o meu nome renova a posse.
+        await plantar();
+        const achado = await procurarNomeDuplicado();
+        diga(achado === outro, "o vivo com o mesmo nome e outro pid é acusado", String(achado));
+        diga((await alertas()) === 1, "um alerta em Administração › Erros");
+        reiniciarParaTestes();
+        await procurarNomeDuplicado();
+        await plantar();
+        await procurarNomeDuplicado();
+        diga((await alertas()) === 1, "no mesmo dia, não grava um segundo alerta");
+      } finally {
+        await execute(`delete from tarefas_avulsas where chave = @p0`, [chave]);
+        await execute(
+          `delete from erros_sistema where origem = N'Instância' and detalhe like @p0`,
+          [`%${outro}%`],
+        );
+      }
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -2574,6 +2695,7 @@ export const CASOS: Caso[] = [
   ...CASOS_PRESENCA_EVENTOS,
   ...CASOS_LOGIN,
   ...CASOS_INSTALACAO,
+  ...CASOS_REVISAO_FINAL,
 ];
 
 async function principal(): Promise<void> {
