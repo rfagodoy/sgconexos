@@ -277,7 +277,8 @@ function arquivosNoContainer(prefixo: string): string[] {
 /**
  * A tarefa agendada (`--agendado`) existe nas duas máquinas e as duas
  * disparam às 02:00: só uma faz o backup; a outra sai com 0, só com
- * `backup.ja_feito_hoje` no log, sem linha em Administração › Erros. E a
+ * `backup.em_andamento` (trava ocupada) ou `backup.ja_feito_hoje` (chegou
+ * depois do dia marcado) no log, sem linha em Administração › Erros. E a
  * marca do dia fica gravada, então uma terceira chamada agendada no mesmo dia
  * também não repete. Já o backup à mão (sem argumento) faz sempre um arquivo
  * novo, e não mexe na marca. Os .bak criados aqui são apagados no fim.
@@ -298,8 +299,10 @@ export async function casoBackupEmParalelo(diga: Diga): Promise<void> {
     saidas.join("\n---\n"),
   );
   diga(
-    saidas.filter((saida) => /backup\.ja_feito_hoje/.test(saida)).length === 1,
-    "a outra registrou só backup.ja_feito_hoje",
+    saidas.filter(
+      (saida) => !/backup\.ok/.test(saida) && /backup\.(em_andamento|ja_feito_hoje)/.test(saida),
+    ).length === 1,
+    "a outra registrou só backup.em_andamento (ou backup.ja_feito_hoje, se chegou depois)",
     saidas.join("\n---\n"),
   );
   const novos = arquivosNoContainer(`${BANCO}_diario_`).filter((nome) => !antes.has(nome));

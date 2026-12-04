@@ -12,6 +12,13 @@
  * Processa INCLUSÕES e ATUALIZAÇÕES (linhas com ID de conexo preenchido). As
  * atualizações são revertidas pelo rastro em `conexos_import_alteracoes`, que
  * guarda o valor anterior de cada campo.
+ *
+ * DOIS SERVIDORES (1.4.36): NÃO use com as duas máquinas no ar. Este comando
+ * renova a posse da carga, mas só CONFERE se ainda é dele entre uma etapa e
+ * outra (não para no meio de uma, como o serviço): se um servidor a tomar no
+ * meio de uma etapa (prazo vencido com o banco lento, por exemplo), os dois
+ * gravam ao mesmo tempo. Pare o serviço na outra máquina antes
+ * (`net stop SGConexos`) — ver docs/instalacao-producao.md, Anexo F.4.
  */
 import { hostname } from "node:os";
 import { execute, query, getPool } from "../src/db/client";

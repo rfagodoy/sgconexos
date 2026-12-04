@@ -45,8 +45,9 @@
  *
  * é como a TAREFA chama: só aí o dia do último backup agendado fica em
  * `tarefas_avulsas` (chave `backup-diario`), pela data do RELÓGIO DO
- * BANCO, e a máquina que chega depois e encontra o dia marcado (ou a trava
- * ocupada) sai com 0 e só registra `backup.ja_feito_hoje` no log. O dia só é
+ * BANCO, e a máquina que chega depois sai com 0, só com uma linha de log:
+ * `backup.ja_feito_hoje` se encontra o dia marcado, `backup.em_andamento` se
+ * encontra a trava ocupada (a outra está fazendo o backup agora). O dia só é
  * marcado depois de um backup que deu certo.
  *
  *   node backup-rotina.mjs
@@ -400,9 +401,13 @@ async function main() {
     const agendado = process.argv.includes("--agendado");
     trava = await pegarTrava(sql, pool);
     if (!trava) {
+      // Evento próprio (1.4.36): "já feito hoje" afirmaria um backup que, neste
+      // momento, ainda está em andamento na outra máquina (e pode falhar).
       if (agendado)
-        log("info", "backup.ja_feito_hoje", {
-          motivo: "outra máquina está fazendo o backup agora",
+        log("info", "backup.em_andamento", {
+          motivo:
+            "outra máquina está fazendo o backup agora; esta não faz outro. " +
+            "Se aquele falhar, o erro aparece em Administração › Erros.",
           maquina: nomeDaMaquina(),
         });
       else

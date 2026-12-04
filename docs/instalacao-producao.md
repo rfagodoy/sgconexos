@@ -508,6 +508,8 @@ SG_NOME_INSTANCIA=SRVAPP01
 
 Use letras, números, ponto e hífen. Com nomes do Windows que já são diferentes, não é preciso.
 
+**Dois serviços na mesma máquina** (duas instalações do SGConexos no mesmo Windows, ligadas ao mesmo banco): `SG_NOME_INSTANCIA` **diferente em cada `.env`**. Com o mesmo nome, cada serviço toma as tarefas do outro por tarefas de um processo antigo dele que morreu, e as retoma ou desfaz enquanto o outro ainda trabalha. Se isso acontecer, o log registra `instancia.nome_duplicado` e **Administração › Erros** mostra um alerta (um por dia) dizendo que dois processos usam o mesmo `SG_NOME_INSTANCIA`: corrija o `.env` e reinicie os serviços.
+
 ### F.3 Endereço do usuário: `SG_PROXIES_CONFIAVEIS`
 
 Atrás do balanceador, toda conexão chega à máquina com o IP **do balanceador**. O sistema bloqueia um endereço depois de 20 senhas erradas; sem esta linha, ele contaria todos os usuários como um só endereço, e um usuário errando a senha bloquearia o acesso de todos.
@@ -518,7 +520,9 @@ Acrescente ao `.env` das **duas** máquinas o IP (ou os IPs) do NetScaler, separ
 SG_PROXIES_CONFIAVEIS=10.1.0.5, 10.1.0.6
 ```
 
-Peça à equipe de rede para confirmar que o NetScaler **acrescenta** o endereço do usuário ao cabeçalho `X-Forwarded-For` (não o substitui). Reinicie o serviço depois de alterar o `.env`.
+Peça à equipe de rede para confirmar que o NetScaler **acrescenta** o endereço do usuário ao cabeçalho `X-Forwarded-For` (não o substitui). O NetScaler também pode pôr o endereço do usuário num cabeçalho **próprio** (a opção "Client IP header insertion", com um nome escolhido pela rede), que o sistema não lê: a equipe de rede precisa configurá-lo para **acrescentar ao `X-Forwarded-For`**. Reinicie o serviço depois de alterar o `.env`.
+
+Se o log do sistema (`logs\sgconexos-AAAA-MM-DD.log`) tiver a linha `login.ip_parece_proxy`, a configuração acima está errada: o IP do balanceador falta em `SG_PROXIES_CONFIAVEIS`, ou o `X-Forwarded-For` não chega como esperado. A linha aparece uma vez a cada início do serviço e traz o IP da conexão e o `X-Forwarded-For` recebidos: confira o IP do NetScaler na lista e reinicie o serviço.
 
 ### F.4 Atualizar com duas máquinas
 
@@ -531,9 +535,11 @@ As duas máquinas precisam rodar a **mesma versão**: uma máquina com a versão
 
 Se as duas forem atualizadas ao mesmo tempo, por engano, o banco não se estraga: a segunda espera, até 10 minutos, a primeira terminar de atualizar o banco, e então encontra tudo aplicado. Mas a ordem acima continua necessária, para nenhuma máquina rodar a versão velha no banco novo.
 
+**Importação pela linha de comando.** O comando `scripts/importar-planilha.ts` (carga pelo caminho do servidor, para volumes que o navegador não aguenta) **não** pode ser usado com as duas máquinas no ar: ele só confere a posse da carga entre uma etapa e outra, e a outra máquina pode tomá-la no meio de uma etapa. Pare o serviço na outra máquina (`net stop SGConexos`) antes de usá-lo e inicie-o de novo quando a carga terminar. Pela tela, a importação funciona normalmente com as duas máquinas.
+
 ### F.5 Backup diário com duas máquinas
 
-O instalador agenda a tarefa **SGConexos\Backup diario** nas **duas** máquinas, e as duas a disparam às 02:00. **Só uma faz o backup de cada dia**: a que chega primeiro pega uma trava no SQL Server, faz o backup e marca no banco o dia como feito, pela data do relógio do SQL Server. A outra encontra a trava ocupada, ou o dia já marcado, e termina sem fazer nada: no Agendador de Tarefas o último resultado fica `0`, e o log `logs\backup-AAAA-MM.log` dessa máquina registra `backup.ja_feito_hoje`. Não é erro, e nada aparece em **Administração › Erros**.
+O instalador agenda a tarefa **SGConexos\Backup diario** nas **duas** máquinas, e as duas a disparam às 02:00. **Só uma faz o backup de cada dia**: a que chega primeiro pega uma trava no SQL Server, faz o backup e marca no banco o dia como feito, pela data do relógio do SQL Server. A outra termina sem fazer nada: no Agendador de Tarefas o último resultado fica `0`, e o log `logs\backup-AAAA-MM.log` dessa máquina registra `backup.em_andamento`, se encontrou a trava ocupada (a primeira ainda está fazendo o backup), ou `backup.ja_feito_hoje`, se encontrou o dia já marcado. Não é erro, e nada aparece em **Administração › Erros**.
 
 Mantenha a tarefa nas duas máquinas: se uma estiver fora do ar às 02:00, a outra faz o backup. O dia só é marcado depois de um backup que deu certo; se ele falhar, o erro aparece em **Administração › Erros**, como sempre.
 

@@ -35,6 +35,7 @@ export async function comTravaDoBanco<R>(
   const pool = await getPool();
   const transacao = new sql.Transaction(pool);
   await transacao.begin();
+  let saida: R;
   try {
     const pedido = new sql.Request(transacao);
     pedido.input("nome", sql.NVarChar(255), nome);
@@ -50,13 +51,23 @@ export async function comTravaDoBanco<R>(
       await desfazer(transacao);
       return undefined;
     }
-    const saida = await fn();
-    await transacao.commit();
-    return saida;
+    saida = await fn();
   } catch (erro) {
     await desfazer(transacao);
     throw erro;
   }
+  // `fn` já terminou: o trabalho dela está feito (gravou pelo pool, fora desta
+  // transação, que só segura a trava). Se o commit falhar (a conexão caiu),
+  // a trava foi junto com a conexão: avisa e devolve o resultado, em vez de
+  // fazer quem chamou achar que a rotina falhou (1.4.36).
+  try {
+    await transacao.commit();
+  } catch (erro) {
+    await desfazer(transacao);
+    const { registrarAviso } = await import("@/lib/log");
+    registrarAviso("trava_do_banco.commit_falhou", erro, { nome });
+  }
+  return saida;
 }
 
 /** Rollback que não troca o erro original pelo dele (a transação pode já ter caído). */
