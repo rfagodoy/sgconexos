@@ -17,10 +17,13 @@
  * (IPs e CIDRs separados por vírgula) o inclui na confiança. Sem a variável,
  * vale só o loopback, como sempre. No PRD (NetScaler → nginx/IIS local → Node)
  * a lista leva o IP do NetScaler, haja ou não nginx/IIS local na frente.
+ * Quando a cadeia parece errada (balanceador fora da lista), o log recebe uma
+ * vez `login.ip_parece_proxy` (ver `avisarProxy`).
  */
 import { BlockList, isIP } from "node:net";
 import { getRequestHeader, getRequestIP } from "@tanstack/react-start/server";
 import { execute, query } from "@/db/client";
+import { registrar } from "@/lib/log";
 
 const JANELA_MS = 15 * 60_000;
 const MAXIMO_FALHAS = 20;
@@ -94,13 +97,47 @@ export function ipConfiavel(direto: string, lista: string): boolean {
   return bloco.check(ip, familia === 4 ? "ipv4" : "ipv6");
 }
 
+let avisouProxy = false;
+
+/**
+ * Configuração de proxy que parece errada (1.4.36): uma linha de aviso no log,
+ * uma vez por processo. Sem ela, um NetScaler fora de `SG_PROXIES_CONFIAVEIS`
+ * só apareceria quando todos os usuários ficassem bloqueados juntos.
+ */
+function avisarProxy(motivo: string, direto: string, encaminhado: string): void {
+  if (avisouProxy) return;
+  avisouProxy = true;
+  registrar("aviso", "login.ip_parece_proxy", {
+    motivo,
+    ip_direto: direto,
+    x_forwarded_for: encaminhado.slice(0, 300),
+  });
+}
+
+/** Só para os testes: volta ao estado de um processo que acabou de subir. */
+export function reiniciarAvisoDeProxyParaTestes(): void {
+  avisouProxy = false;
+}
+
 export function ipDoCliente(): string {
   // `start-server.mjs` informa o endereço da conexão num cabeçalho próprio (a
   // `Request` que entrega não leva o socket); `getRequestIP()` é o reserva.
   const direto = getRequestHeader("x-sg-ip-direto") || (getRequestIP() ?? "");
   const encaminhado = getRequestHeader("x-forwarded-for");
   const lista = process.env.SG_PROXIES_CONFIAVEIS ?? "";
-  if (!encaminhado || !ipConfiavel(direto, lista)) return direto;
+  if (!encaminhado) return direto;
+  if (!ipConfiavel(direto, lista)) {
+    // Quem não é local nem da lista mandou X-Forwarded-For: provavelmente um
+    // proxy (o NetScaler) que falta em SG_PROXIES_CONFIAVEIS — todo usuário
+    // conta como o IP dele.
+    avisarProxy(
+      "conexão de um IP fora de SG_PROXIES_CONFIAVEIS trouxe X-Forwarded-For: " +
+        "se for o balanceador, inclua o IP dele na lista",
+      direto,
+      encaminhado,
+    );
+    return direto;
+  }
   // Percorre da DIREITA para a ESQUERDA (cada proxy acrescenta o endereço de
   // quem lhe falou), pulando os proxies em que se confia: o primeiro que não é
   // de confiança é o cliente. Se todos são, vale o da ponta esquerda. Sem a
@@ -111,7 +148,19 @@ export function ipDoCliente(): string {
     .split(",")
     .map((parte) => normalizarEndereco(parte))
     .filter(Boolean);
-  for (let i = partes.length - 1; i >= 0; i--) if (!ipConfiavel(partes[i], lista)) return partes[i];
+  for (let i = partes.length - 1; i >= 0; i--) {
+    if (ipConfiavel(partes[i], lista)) continue;
+    // O "cliente" é o último salto e ainda há endereços à esquerda: o mais
+    // provável é o NetScaler atrás de um nginx/IIS local sem estar na lista.
+    if (i === partes.length - 1 && i > 0)
+      avisarProxy(
+        "o endereço do usuário saiu do último salto do X-Forwarded-For, com outros à " +
+          "esquerda: se esse salto for o balanceador, inclua o IP dele em SG_PROXIES_CONFIAVEIS",
+        direto,
+        encaminhado,
+      );
+    return partes[i];
+  }
   return partes[0] ?? direto;
 }
 

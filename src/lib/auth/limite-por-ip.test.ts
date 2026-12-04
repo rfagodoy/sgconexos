@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // O que o servidor do sistema teria em volta (1.4.36).
 let direto = "";
@@ -10,8 +10,20 @@ vi.mock("@tanstack/react-start/server", () => ({
     nome === "x-forwarded-for" ? encaminhado : nome === "x-sg-ip-direto" ? doCabecalho : undefined,
 }));
 vi.mock("@/db/client", () => ({ query: vi.fn(), execute: vi.fn() }));
+const registrar = vi.fn();
+vi.mock("@/lib/log", () => ({ registrar: (...args: unknown[]) => registrar(...args) }));
 
-import { ipConfiavel, ipDoCliente, normalizarEndereco } from "./limite-por-ip";
+import {
+  ipConfiavel,
+  ipDoCliente,
+  normalizarEndereco,
+  reiniciarAvisoDeProxyParaTestes,
+} from "./limite-por-ip";
+
+beforeEach(() => {
+  reiniciarAvisoDeProxyParaTestes();
+  registrar.mockReset();
+});
 
 afterEach(() => {
   delete process.env.SG_PROXIES_CONFIAVEIS;
@@ -127,5 +139,47 @@ describe("ipDoCliente: cadeia de proxies (1.4.36)", () => {
     process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
     encaminhado = "10.5.5.5, 127.0.0.1";
     expect(ipDoCliente()).toBe("10.5.5.5");
+  });
+});
+
+describe("ipDoCliente: aviso de proxy mal configurado (1.4.36)", () => {
+  const avisos = () =>
+    registrar.mock.calls.filter(([, evento]) => evento === "login.ip_parece_proxy");
+
+  it("conexão de confiança e cliente = último salto com outros à esquerda: avisa, uma vez", () => {
+    // nginx local na frente, NetScaler (10.5.5.5) fora da lista.
+    direto = "127.0.0.1";
+    encaminhado = "200.1.1.1, 10.5.5.5";
+    expect(ipDoCliente()).toBe("10.5.5.5");
+    expect(ipDoCliente()).toBe("10.5.5.5");
+    expect(avisos()).toHaveLength(1);
+    expect(avisos()[0][0]).toBe("aviso");
+    expect(avisos()[0][2]).toMatchObject({ ip_direto: "127.0.0.1" });
+  });
+
+  it("conexão de fora da lista com X-Forwarded-For: avisa, uma vez", () => {
+    direto = "10.5.5.5";
+    encaminhado = "200.1.1.1";
+    expect(ipDoCliente()).toBe("10.5.5.5");
+    encaminhado = "200.1.1.2";
+    expect(ipDoCliente()).toBe("10.5.5.5");
+    expect(avisos()).toHaveLength(1);
+    expect(avisos()[0][2]).toMatchObject({ ip_direto: "10.5.5.5", x_forwarded_for: "200.1.1.1" });
+  });
+
+  it("configuração certa não avisa", () => {
+    // Um nginx local, uma entrada só.
+    direto = "127.0.0.1";
+    encaminhado = "200.1.1.1";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+    // NetScaler na lista, atrás de um nginx local.
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
+    encaminhado = "200.1.1.1, 10.5.5.5";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+    // Sem X-Forwarded-For, de fora: acesso direto, nada a dizer.
+    direto = "10.9.9.9";
+    encaminhado = undefined;
+    expect(ipDoCliente()).toBe("10.9.9.9");
+    expect(avisos()).toHaveLength(0);
   });
 });
