@@ -162,7 +162,13 @@ Libere o sistema para os usuários só com todos os itens marcados.
 | Backup | Diário às **02:00**, guarda os **14 últimos dias**, na pasta de backup do SQL Server. Para mudar os dias, altere `SG_BACKUP_DIAS` no `.env`. Para restaurar, veja o Anexo E. Com dois servidores, só um faz o backup de cada dia (Anexo F) |
 
 - **Não pare o serviço durante uma importação.** Se uma importação for interrompida, use o **Desfazer** da carga na tela de Auditoria, em vez de importar de novo.
-- Faça um backup manual antes de importações muito grandes.
+- Faça um backup manual antes de importações muito grandes. No PowerShell aberto com **Executar como administrador**:
+
+  ```powershell
+  & "C:\Program Files\SGConexos\node.exe" "C:\Program Files\SGConexos\backup-rotina.mjs"
+  ```
+
+  Esse comando **sempre** faz um backup novo, na mesma pasta dos diários. Não use o **Executar** da tarefa **SGConexos\Backup diario** no Agendador de Tarefas para isso: a tarefa é a das 02:00 e não faz um segundo backup no dia em que já fez um (Anexo F, F.5).
 - Guarde uma cópia do `.env` do servidor junto dos backups do banco: a linha `SG_CHAVE_SEGREDOS` é a chave que abre o segredo do login Microsoft e a senha do e-mail gravados no banco.
 - Acompanhe o espaço em disco do SQL Server (banco + 14 dias de backup + os backups de antes das atualizações).
 - Renove o certificado e, se usar o login Microsoft, o segredo do Entra ID antes do vencimento.
@@ -403,7 +409,7 @@ SELECT SERVERPROPERTY('InstanceDefaultBackupPath');
 
 | Arquivo | O que é | Quanto tempo fica |
 |---|---|---|
-| `<banco>_diario_AAAAMMDD_HHMM.bak` | Backup diário das 02:00 | 14 dias (`SG_BACKUP_DIAS`) |
+| `<banco>_diario_AAAAMMDD_HHMMSS.bak` (até a 1.4.35, `_HHMM`) | Backup diário das 02:00, ou feito à mão | 14 dias (`SG_BACKUP_DIAS`) |
 | `<banco>_antes_de_<versão>_<data>.bak` | Feito pelo instalador antes de uma atualização que altera o banco, com `CHECKSUM` (e sem compressão no SQL Server Express, que não comprime) | Os 3 mais recentes ficam sempre; os demais saem com mais de 90 dias |
 
 A limpeza só acontece quando a pasta de backup é visível do servidor do sistema. Com o SQL Server em outra máquina, os arquivos antigos precisam ser apagados por lá.
@@ -413,14 +419,14 @@ A limpeza só acontece quando a pasta de backup é visível do servidor do siste
 Não mexe no banco em uso. Primeiro veja os nomes lógicos dos arquivos dentro do backup:
 
 ```sql
-RESTORE FILELISTONLY FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak';
+RESTORE FILELISTONLY FROM DISK = N'D:\Backup\sgconexos_diario_20261117_020000.bak';
 ```
 
 A coluna `LogicalName` traz dois nomes, o dos dados e o do log (em geral `sgconexos` e `sgconexos_log`). Use-os no comando seguinte, com caminhos novos para os arquivos:
 
 ```sql
 RESTORE DATABASE sgconexos_teste
-   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak'
+   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_020000.bak'
    WITH MOVE N'sgconexos'     TO N'D:\Dados\sgconexos_teste.mdf',
         MOVE N'sgconexos_log' TO N'D:\Dados\sgconexos_teste_log.ldf',
         RECOVERY;
@@ -445,7 +451,7 @@ Tudo o que foi gravado depois do backup escolhido se perde. Avise os usuários a
 ```sql
 ALTER DATABASE sgconexos SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
 RESTORE DATABASE sgconexos
-   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_0200.bak'
+   FROM DISK = N'D:\Backup\sgconexos_diario_20261117_020000.bak'
    WITH REPLACE, RECOVERY;
 ALTER DATABASE sgconexos SET MULTI_USER;
 ```
@@ -472,13 +478,15 @@ A partir da versão 1.4.36, o sistema pode rodar em **duas máquinas** atrás de
 
 Instale a máquina 1 como de costume (seção 2). Na máquina 2, siga a mesma seção, com o mesmo SQL Server e o mesmo nome de banco (**Já existe — apenas configurar**), e veja os itens abaixo.
 
+**O login `sgconexos_app` na máquina 2.** A máquina 1 já criou o login `sgconexos_app`. Por isso, durante a instalação da máquina 2, o instalador pergunta se pode **trocar a senha** dele (seção 2.2, "Login `sgconexos_app` que já existe"). **Responda Não:** trocando a senha, a máquina 1 perde a conexão com o banco. Depois execute o instalador de novo na máquina 2, escolha **Atualizar a instalação existente** e, na tela do login de instalação, informe o `sgconexos_app` e a senha dele, que está na linha `SQLSERVER_PASSWORD` do `.env` da máquina 1 (`C:\Program Files\SGConexos\.env`).
+
 ### F.1 A mesma chave de segredos nas duas máquinas
 
 O segredo do login Microsoft e a senha do e-mail ficam gravados **no banco**, cifrados com a chave `SG_CHAVE_SEGREDOS` do `.env`. Se cada máquina tiver uma chave, o que uma grava a outra não abre: o login Microsoft e o e-mail passam a funcionar só numa delas.
 
 - **Instalação nova da máquina 2:** na tela **Chave de segredos**, cole o valor de `SG_CHAVE_SEGREDOS` do `.env` da máquina 1 (os 64 caracteres depois do `=`). O instalador recusa um valor que não tenha exatamente 64 caracteres de `0` a `9` e `A` a `F`.
 - **As duas máquinas já instaladas, cada uma com a sua chave** (o caso de quem instalou antes da 1.4.36):
-  1. Abra o `.env` da máquina 1 (`C:Program FilesSGConexos.env`, como Administrador) e copie a linha `SG_CHAVE_SEGREDOS=...`.
+  1. Abra o `.env` da máquina 1 (`C:\Program Files\SGConexos\.env`, como Administrador) e copie a linha `SG_CHAVE_SEGREDOS=...`.
   2. No `.env` da máquina 2, substitua a linha `SG_CHAVE_SEGREDOS` por ela. As duas linhas ficam **idênticas**.
   3. Reinicie o serviço nas duas: `net stop SGConexos` e `net start SGConexos`.
   4. Em **Administração › Configurações**, informe de novo, **uma vez**, o segredo do cliente do login Microsoft (Anexo D) e a senha do e-mail, se houver. O que a máquina 2 tinha gravado com a chave dela não abre mais com a chave unificada.
@@ -525,9 +533,11 @@ Se as duas forem atualizadas ao mesmo tempo, por engano, o banco não se estraga
 
 ### F.5 Backup diário com duas máquinas
 
-O instalador agenda a tarefa **SGConexosBackup diario** nas **duas** máquinas, e as duas a disparam às 02:00. **Só uma faz o backup de cada dia**: a que chega primeiro pega uma trava no SQL Server, faz o backup e marca no banco o dia como feito, pela data do relógio do SQL Server. A outra encontra a trava ocupada, ou o dia já marcado, e termina sem fazer nada: no Agendador de Tarefas o último resultado fica `0`, e o log `logsackup-AAAA-MM.log` dessa máquina registra `backup.ja_feito_hoje`. Não é erro, e nada aparece em **Administração › Erros**.
+O instalador agenda a tarefa **SGConexos\Backup diario** nas **duas** máquinas, e as duas a disparam às 02:00. **Só uma faz o backup de cada dia**: a que chega primeiro pega uma trava no SQL Server, faz o backup e marca no banco o dia como feito, pela data do relógio do SQL Server. A outra encontra a trava ocupada, ou o dia já marcado, e termina sem fazer nada: no Agendador de Tarefas o último resultado fica `0`, e o log `logs\backup-AAAA-MM.log` dessa máquina registra `backup.ja_feito_hoje`. Não é erro, e nada aparece em **Administração › Erros**.
 
-Mantenha a tarefa nas duas máquinas: se uma estiver fora do ar às 02:00, a outra faz o backup. O dia só é marcado depois de um backup que deu certo; se ele falhar, o erro aparece em **Administração › Erros**, como sempre. Para um segundo backup manual no mesmo dia, rode na pasta do sistema `node.exe backup-rotina.mjs --forcar`.
+Mantenha a tarefa nas duas máquinas: se uma estiver fora do ar às 02:00, a outra faz o backup. O dia só é marcado depois de um backup que deu certo; se ele falhar, o erro aparece em **Administração › Erros**, como sempre.
+
+Para um **backup extra** (antes de uma importação grande, por exemplo), use o comando da seção 6.1, e não o **Executar** do Agendador de Tarefas. O **Executar** roda a própria tarefa das 02:00, que não faz um segundo backup no mesmo dia. Se a outra máquina estiver fazendo um backup naquele momento, o comando termina sem backup novo e o log registra `backup.em_andamento` ("backup em andamento em outro servidor"): espere alguns minutos e rode de novo.
 
 ---
 

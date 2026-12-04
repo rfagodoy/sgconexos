@@ -21,7 +21,7 @@
  * atualização de versão.
  *
  * Duas máquinas no mesmo banco (1.4.36): os passos 2 a 4 (e o backup antes
- * deles) rodam dentro da trava `sgconexos-migracoes` do SQL Server; o
+ * deles) rodam dentro da trava `sgconexos-migracoes:<banco>` do SQL Server; o
  * instalador da segunda máquina espera a primeira terminar e encontra tudo
  * aplicado. Ver `comTravaDasMigracoes`.
  *
@@ -362,11 +362,17 @@ async function backupAntesDeMigrar(pool, dbName, pendentes) {
 
 /** Nome da trava do banco que só deixa UM instalador migrar por vez (1.4.36). */
 export const TRAVA_MIGRACOES = "sgconexos-migracoes";
+/**
+ * O nome da trava leva o nome do banco: ela fica no `master` (ver
+ * `comTravaDasMigracoes`), e QAS e PRD podem estar na mesma instância.
+ */
+export const nomeDaTravaDeMigracoes = (dbName) => `${TRAVA_MIGRACOES}:${dbName}`.slice(0, 255);
 /** Quanto o segundo instalador espera o primeiro terminar: 10 min (1.4.36). */
 export const ESPERA_MIGRACOES_MS = 600000;
 
 /**
- * Executa `fn` segurando a trava `TRAVA_MIGRACOES` do SQL Server (1.4.36).
+ * Executa `fn` segurando a trava `sgconexos-migracoes:<banco>` do SQL Server
+ * (1.4.36).
  *
  * O PRD roda em duas máquinas com o MESMO banco, e o instalador roda nas
  * duas. Ao mesmo tempo, as duas liam `schema_migrations`, achavam a mesma
@@ -384,12 +390,16 @@ export const ESPERA_MIGRACOES_MS = 600000;
  * O pedido da trava tem o próprio tempo limite, maior que a espera: com o
  * limite de um pedido comum, o driver cancelaria a espera antes da hora.
  */
-export async function comTravaDasMigracoes(pool, fn, esperaMs = ESPERA_MIGRACOES_MS) {
+export async function comTravaDasMigracoes(pool, dbName, fn, esperaMs = ESPERA_MIGRACOES_MS) {
+  const nome = nomeDaTravaDeMigracoes(dbName);
   // A conexão da trava fica no `master`, e não no banco do sistema: a
   // migration 028 faz ALTER DATABASE ... WITH ROLLBACK IMMEDIATE, que derruba
   // toda conexão ligada ao banco, inclusive a que segurasse a trava (e a da
   // outra máquina, esperando por ela). Sem acesso ao `master`, a trava fica
-  // no próprio banco, e a 028 a solta antes da hora.
+  // no próprio banco, e a 028 ainda pode derrubá-la (e soltá-la antes da
+  // hora). Isso só acontece numa base em que a 028 está pendente: um banco
+  // NOVO (ou anterior à 1.4.x). Num banco já migrado até a 028, o recurso
+  // funciona igual no próprio banco.
   let dedicada = null;
   try {
     dedicada = await new sql.ConnectionPool({
@@ -407,7 +417,7 @@ export async function comTravaDasMigracoes(pool, fn, esperaMs = ESPERA_MIGRACOES
     await transacao.begin();
     console.log("· pedindo a trava das migrations (outra máquina pode estar atualizando o banco)");
     const pedido = new sql.Request(transacao, { requestTimeout: esperaMs + 60000 });
-    pedido.input("nome", sql.NVarChar(255), TRAVA_MIGRACOES);
+    pedido.input("nome", sql.NVarChar(255), nome);
     pedido.input("espera", sql.Int, esperaMs);
     const resultado = await pedido.query(
       `declare @r int;
@@ -420,7 +430,7 @@ export async function comTravaDasMigracoes(pool, fn, esperaMs = ESPERA_MIGRACOES
     if (codigo < 0)
       throw new Error(
         `outra instalação está atualizando este banco há mais de ${Math.round(esperaMs / 60000)} ` +
-          `minutos (trava "${TRAVA_MIGRACOES}", código ${codigo}). Espere ela terminar e rode de novo.`,
+          `minutos (trava "${nome}", código ${codigo}). Espere ela terminar e rode de novo.`,
       );
     if (codigo === 1)
       console.log("· outra máquina estava atualizando o banco: esperei ela terminar");
@@ -472,7 +482,7 @@ async function desfazerTrava(transacao, dedicada) {
  * quantas migrations esta chamada aplicou.
  */
 export function etapaDasMigracoes({ pool, dbName, dir, esperaMs }) {
-  return comTravaDasMigracoes(pool, () => etapaSemTrava({ pool, dbName, dir }), esperaMs);
+  return comTravaDasMigracoes(pool, dbName, () => etapaSemTrava({ pool, dbName, dir }), esperaMs);
 }
 
 async function etapaSemTrava({ pool, dbName, dir }) {

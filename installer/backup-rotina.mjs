@@ -33,18 +33,23 @@
  * agrupar as ocorrências; e sai com 0, porque o backup existe.
  *
  * Duas máquinas no mesmo banco (1.4.36): o instalador cria a tarefa nas duas,
- * e as duas disparam às 02:00. Só uma faz o backup do dia: a rotina inteira
- * roda dentro da trava `sgconexos-backup` do SQL Server (`sp_getapplock`,
- * sem esperar), e o dia do último backup feito fica em `tarefas_avulsas`
- * (chave `backup-diario`), pela data do RELÓGIO DO BANCO. A máquina que não
- * consegue a trava, ou que chega depois e encontra o dia marcado, sai com 0 e
- * só registra `backup.ja_feito_hoje` no log: não é erro, e não vai para
- * Administração › Erros. O dia só é marcado depois de um backup que deu certo.
+ * e as duas disparam às 02:00. A rotina inteira roda dentro da trava
+ * `sgconexos-backup` do SQL Server (`sp_getapplock`, sem esperar): quem
+ * não a consegue (a outra máquina está fazendo um backup agora) sai com 0,
+ * sem erro e sem linha em Administração › Erros.
  *
- *   node backup-rotina.mjs --forcar
+ *   node backup-rotina.mjs --agendado
  *
- * faz o backup mesmo com o dia já marcado (um segundo backup à mão no mesmo
- * dia, como era até a 1.4.35). A trava continua valendo.
+ * é como a TAREFA chama: só aí o dia do último backup agendado fica em
+ * `tarefas_avulsas` (chave `backup-diario`), pela data do RELÓGIO DO
+ * BANCO, e a máquina que chega depois e encontra o dia marcado (ou a trava
+ * ocupada) sai com 0 e só registra `backup.ja_feito_hoje` no log. O dia só é
+ * marcado depois de um backup que deu certo.
+ *
+ *   node backup-rotina.mjs
+ *
+ * (à mão, sem argumento) faz SEMPRE um backup, como até a 1.4.35: é o backup
+ * extra antes de uma importação grande. Não confere nem marca o dia.
  */
 import {
   appendFileSync,
@@ -387,17 +392,27 @@ async function main() {
   const pool = await new sql.ConnectionPool(conexao()).connect();
   let trava = null;
   try {
-    // Duas máquinas (1.4.36): só uma faz o backup do dia. Ver o cabeçalho.
+    // Duas máquinas (1.4.36): um backup por vez, e o agendado, um por dia.
+    // Ver o cabeçalho.
+    const agendado = process.argv.includes("--agendado");
     trava = await pegarTrava(sql, pool);
     if (!trava) {
-      log("info", "backup.ja_feito_hoje", {
-        motivo: "outra máquina está fazendo o backup agora",
-        maquina: nomeDaMaquina(),
-      });
+      if (agendado)
+        log("info", "backup.ja_feito_hoje", {
+          motivo: "outra máquina está fazendo o backup agora",
+          maquina: nomeDaMaquina(),
+        });
+      else
+        log("aviso", "backup.em_andamento", {
+          motivo:
+            "backup em andamento em outro servidor (ou em outra execução desta máquina); " +
+            "nenhum backup novo foi feito. Rode de novo quando ele terminar.",
+          maquina: nomeDaMaquina(),
+        });
       return;
     }
     const { hoje, feito } = await diaDoBackup(pool);
-    if (feito === hoje && !process.argv.includes("--forcar")) {
+    if (agendado && feito === hoje) {
       log("info", "backup.ja_feito_hoje", {
         motivo: "o backup de hoje já foi feito (por esta ou por outra máquina)",
         dia: hoje,
@@ -417,7 +432,9 @@ async function main() {
     if (pasta && !pasta.endsWith(sep)) pasta += sep;
 
     const agora = new Date();
-    const carimbo = `${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}_${dois(agora.getHours())}${dois(agora.getMinutes())}`;
+    // Com os segundos (1.4.36): o backup extra, feito à mão no mesmo minuto do
+    // agendado, não sobrescreve o arquivo dele.
+    const carimbo = `${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}_${dois(agora.getHours())}${dois(agora.getMinutes())}${dois(agora.getSeconds())}`;
     const destino = `${pasta}${prefixoDiario(banco)}${carimbo}.bak`;
     const alvo = destino.replace(/'/g, "''");
     const nomeBanco = banco.replace(/]/g, "]]");
@@ -452,8 +469,10 @@ async function main() {
       conferido,
       segundos: Math.round((Date.now() - t0) / 1000),
     });
-    // O dia de `hoje` é o de quando o backup COMEÇOU, pelo relógio do banco.
-    await marcarDia(pool, hoje, destino);
+    // Só o agendado marca o dia (1.4.36): o backup extra, feito à mão, não
+    // dispensa o da noite. O dia é o de quando o backup COMEÇOU, pelo relógio
+    // do banco.
+    if (agendado) await marcarDia(pool, hoje, destino);
 
     // Retenção — só quando a pasta do SQL Server também é visível daqui.
     //

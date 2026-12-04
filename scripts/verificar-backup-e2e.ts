@@ -60,16 +60,21 @@ const esquecerBackupDeHoje = () =>
   execute(`delete from tarefas_avulsas where chave = @p0`, [CHAVE_BACKUP]);
 
 /**
- * Roda a rotina como a tarefa agendada roda: um processo node solto. Os itens
- * 1 a 3 simulam noites diferentes: a marca do dia é apagada antes (1.4.36).
+ * Roda a rotina como a tarefa agendada roda: um processo node solto, com
+ * `--agendado` (1.4.36). Os itens 1 a 3 simulam noites diferentes: a marca
+ * do dia é apagada antes.
  */
 async function backup(env: Record<string, string>) {
   await esquecerBackupDeHoje();
-  const resultado = spawnSync(process.execPath, [join("installer", "backup-rotina.mjs")], {
-    env: { ...process.env, ...env },
-    encoding: "utf8",
-    timeout: 300_000,
-  });
+  const resultado = spawnSync(
+    process.execPath,
+    [join("installer", "backup-rotina.mjs"), "--agendado"],
+    {
+      env: { ...process.env, ...env },
+      encoding: "utf8",
+      timeout: 300_000,
+    },
+  );
   return { codigo: resultado.status, saida: `${resultado.stdout}\n${resultado.stderr}` };
 }
 
@@ -244,9 +249,9 @@ async function marcaDoBackup() {
 }
 
 /** A rotina num processo solto, sem esperar: para chamar duas ao mesmo tempo. */
-function backupEmSegundoPlano(env: Record<string, string>) {
+function backupEmSegundoPlano(env: Record<string, string>, argumentos: string[] = ["--agendado"]) {
   return new Promise<{ codigo: number | null; saida: string }>((resolver) => {
-    const filho = spawn(process.execPath, [join("installer", "backup-rotina.mjs")], {
+    const filho = spawn(process.execPath, [join("installer", "backup-rotina.mjs"), ...argumentos], {
       env: { ...process.env, ...env },
     });
     let saida = "";
@@ -270,10 +275,12 @@ function arquivosNoContainer(prefixo: string): string[] {
 }
 
 /**
- * A tarefa agendada existe nas duas máquinas e as duas disparam às 02:00: só
- * uma faz o backup; a outra sai com 0, só com `backup.ja_feito_hoje` no log,
- * sem linha em Administração › Erros. E a marca do dia fica gravada, então
- * uma terceira chamada no mesmo dia também não repete.
+ * A tarefa agendada (`--agendado`) existe nas duas máquinas e as duas
+ * disparam às 02:00: só uma faz o backup; a outra sai com 0, só com
+ * `backup.ja_feito_hoje` no log, sem linha em Administração › Erros. E a
+ * marca do dia fica gravada, então uma terceira chamada agendada no mesmo dia
+ * também não repete. Já o backup à mão (sem argumento) faz sempre um arquivo
+ * novo, e não mexe na marca. Os .bak criados aqui são apagados no fim.
  */
 export async function casoBackupEmParalelo(diga: Diga): Promise<void> {
   const desde = new Date();
@@ -319,6 +326,44 @@ export async function casoBackupEmParalelo(diga: Diga): Promise<void> {
     arquivosNoContainer(`${BANCO}_diario_`).filter((nome) => !antes.has(nome)).length === 1,
     "e não cria outro arquivo",
   );
+  const manual = await backupEmSegundoPlano({ SG_NOME_INSTANCIA: "e2e-maquina-2" }, []);
+  diga(
+    manual.codigo === 0 && /backup\.ok/.test(manual.saida),
+    "à mão (sem --agendado), no mesmo dia, faz o backup",
+    manual.saida,
+  );
+  const depois = arquivosNoContainer(`${BANCO}_diario_`).filter((nome) => !antes.has(nome));
+  diga(depois.length === 2, "e cria um arquivo novo", JSON.stringify(depois));
+  const marcaDepois = await marcaDoBackup();
+  diga(
+    marcaDepois?.resultado === marca?.resultado,
+    "sem mexer na marca do dia",
+    JSON.stringify(marcaDepois),
+  );
+  const quarta = await backupEmSegundoPlano({ SG_NOME_INSTANCIA: "e2e-maquina-1" });
+  diga(
+    quarta.codigo === 0 && /backup\.ja_feito_hoje/.test(quarta.saida),
+    "e o agendado continua dispensado",
+    quarta.saida,
+  );
+  const [manualA, manualB] = await Promise.all([
+    backupEmSegundoPlano({ SG_NOME_INSTANCIA: "e2e-maquina-1" }, []),
+    backupEmSegundoPlano({ SG_NOME_INSTANCIA: "e2e-maquina-2" }, []),
+  ]);
+  const manuais = [manualA.saida, manualB.saida];
+  diga(
+    manualA.codigo === 0 &&
+      manualB.codigo === 0 &&
+      manuais.filter((saida) => /backup\.ok/.test(saida)).length === 1 &&
+      manuais.filter((saida) => /backup\.em_andamento/.test(saida)).length === 1,
+    "dois à mão ao mesmo tempo: um faz, o outro avisa backup.em_andamento e sai com 0",
+    manuais.join("\n---\n"),
+  );
+  // Higiene: os .bak deste caso e a marca do dia saem.
+  for (const nome of arquivosNoContainer(`${BANCO}_diario_`).filter((nome) => !antes.has(nome)))
+    spawnSync("docker", ["exec", CONTAINER, "rm", "-f", `/var/opt/mssql/data/${nome}`], {
+      encoding: "utf8",
+    });
   await esquecerBackupDeHoje();
 }
 
@@ -361,6 +406,7 @@ INSERT INTO e2e_migracao_paralela DEFAULT VALUES;
   };
   await limparMigracao();
   // O db-setup.mjs roda sozinho quando importado, a não ser com esta marca.
+  const importadoAntes = process.env.SG_DB_SETUP_IMPORTADO;
   process.env.SG_DB_SETUP_IMPORTADO = "1";
   const versaoAntes = process.env.SG_VERSAO;
   process.env.SG_VERSAO = VERSAO_TESTE;
@@ -402,6 +448,8 @@ INSERT INTO e2e_migracao_paralela DEFAULT VALUES;
     await Promise.all([poolA.close(), poolB.close()]);
     if (versaoAntes === undefined) delete process.env.SG_VERSAO;
     else process.env.SG_VERSAO = versaoAntes;
+    if (importadoAntes === undefined) delete process.env.SG_DB_SETUP_IMPORTADO;
+    else process.env.SG_DB_SETUP_IMPORTADO = importadoAntes;
     await limparMigracao().catch((erro) => console.warn("  (limpeza da migration falhou)", erro));
     rmSync(pasta, { recursive: true, force: true });
   }

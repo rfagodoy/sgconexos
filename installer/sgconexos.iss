@@ -3850,7 +3850,8 @@ end;
   máquinas, e as duas disparam às 02:00. A rotina se acerta pelo banco (trava
   do SQL Server e o dia marcado em tarefas_avulsas): só uma faz o backup, e a
   outra sai com 0, sem erro. Assim, se uma das máquinas estiver fora, a outra
-  faz.
+  faz. Isso só vale com o argumento --agendado, que a tarefa leva: rodado à
+  mão, sem ele, o script sempre faz o backup.
 
   Por que SYSTEM, e não Serviço Local como o serviço (1.4.28): quem grava o
   .bak é o próprio SQL Server, mas a rotina também APAGA os backups vencidos
@@ -3903,7 +3904,11 @@ begin
   Status('Agendando o backup diário do banco...');
   { /TR com aspas internas escapadas por \" — é a regra do schtasks, não do Inno. }
   Acao := '\"' + ExpandConstant('{app}\node.exe') + '\" \"' +
-          ExpandConstant('{app}\backup-rotina.mjs') + '\"';
+          ExpandConstant('{app}\backup-rotina.mjs') + '\" --agendado';
+  { --agendado (1.4.36): só a tarefa confere e marca no banco o "backup do
+    dia", para duas máquinas não fazerem o mesmo backup; rodado à mão, sem o
+    argumento, o backup-rotina.mjs sempre faz um backup. A atualização recria
+    a tarefa (/F), e assim a de versões anteriores ganha o argumento. }
   Exec(ExpandConstant('{sys}\schtasks.exe'),
        '/Create /F /TN "' + TAREFA_BACKUP + '" /SC DAILY /ST 02:00 /RU SYSTEM /RL HIGHEST ' +
        '/TR "' + Acao + '"',
@@ -3912,7 +3917,7 @@ begin
     Caixa('Não foi possível agendar o backup diário do banco (código ' +
           IntToStr(Code) + ').' + #13#10 + #13#10 +
           'O sistema foi instalado normalmente. O backup pode ser agendado depois ' +
-          'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs" na ' +
+          'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs --agendado" na ' +
           'pasta da instalação.', mbError, MB_OK, IDOK);
 end;
 
