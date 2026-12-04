@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import ExcelJS from "exceljs";
 import type { Page, Request } from "playwright";
-import { execute, getPool, query, queryOne } from "../src/db/client";
+import { execute, getPool, query, queryOne, sql } from "../src/db/client";
 import { comTravaDoBanco } from "../src/db/trava-do-banco";
 import { ETAPAS_APLICACAO } from "../src/lib/conexos/etapas-importacao";
 
@@ -56,6 +56,18 @@ export const esperar = (ms: number) => new Promise<void>((resolver) => setTimeou
 const processos: Partial<Record<Lado, ChildProcess>> = {};
 
 /**
+ * A saída (console) de cada servidor desde a última subida. Os casos contam
+ * nela os eventos do log (`importacao.desfazer_automatico.inicio`, por
+ * exemplo) para saber QUEM fez o quê.
+ */
+const saidas: Partial<Record<Lado, string[]>> = {};
+
+/** Tudo o que o servidor de `lado` escreveu desde que subiu pela última vez. */
+export function saidaDe(lado: Lado): string {
+  return (saidas[lado] ?? []).join("");
+}
+
+/**
  * Sobe o servidor de um lado. `envExtra` troca variáveis só desta subida (um
  * caso pode subir de novo com outro prazo, por exemplo).
  *
@@ -81,10 +93,11 @@ export async function subir(lado: Lado, envExtra: Record<string, string> = {}): 
   });
   // A saída fica guardada para o diagnóstico, sem poluir a do roteiro.
   const saida: string[] = [];
+  saidas[lado] = saida;
   let avisarPronto: (() => void) | null = null;
   const guardar = (pedaco: Buffer) => {
     saida.push(pedaco.toString());
-    if (saida.length > 200) saida.shift();
+    if (saida.length > 50_000) saida.shift();
     // Pronto é quando ESTE processo diz que escuta, e não quando a porta
     // responde: outro programa da máquina pode estar na mesma porta em
     // 0.0.0.0 e responder no lugar dele.
@@ -263,6 +276,35 @@ interface Carga {
 }
 
 /**
+ * Envia a planilha pela tela de A e espera a conferência ("Confirmar
+ * importação"): a carga fica PRONTA, com a trava de A.
+ */
+async function enviarPlanilha(pagina: Page, arquivo: string, rotulo: string): Promise<void> {
+  // "load", não "networkidle": a tela mantém aberta a conexão dos avisos.
+  // Logo depois de A ser derrubado e subir de novo, a navegação às vezes
+  // cai em OUTRO programa desta máquina que escuta 0.0.0.0 na mesma porta
+  // (visto em 03/12: "Cannot GET /conexos"). Tenta de novo até ser a tela.
+  for (let tentativa = 1; ; tentativa++) {
+    await pagina.goto(`${LADOS.a.base}/conexos`, { waitUntil: "load", timeout: 120_000 });
+    if (!/Cannot GET/.test(await pagina.content()) || tentativa === 10) break;
+    await esperar(3000);
+  }
+  // Os eventos da tela só existem depois da hidratação.
+  await esperar(3000);
+  // Logo depois de um servidor subir (ou de um desfazer, que recalcula a
+  // base inteira) a tela pode levar mais que os 30 s padrão.
+  await pagina
+    .locator('input[type="file"][accept=".xlsx"]')
+    .setInputFiles(arquivo, { timeout: 180_000 })
+    .catch(async (erro) => {
+      const foto = join(tmpdir(), `e2e-dois-servidores-${rotulo}.png`);
+      await pagina.screenshot({ path: foto }).catch(() => {});
+      throw new Error(`${(erro as Error).message}\n  tela em ${foto}`);
+    });
+  await pagina.getByText("Confirmar importação").waitFor({ timeout: 600_000 });
+}
+
+/**
  * Envia a planilha pela tela de A e clica em Importar. Devolve a carga quando
  * ela já está APLICANDO e a tela já pediu o andamento uma vez.
  */
@@ -281,28 +323,7 @@ async function iniciarCarga(pagina: Page, rotulo: string): Promise<Carga> {
   };
   pagina.on("request", ouvir);
   try {
-    // "load", não "networkidle": a tela mantém aberta a conexão dos avisos.
-    // Logo depois de A ser derrubado e subir de novo, a navegação às vezes
-    // cai em OUTRO programa desta máquina que escuta 0.0.0.0 na mesma porta
-    // (visto em 03/12: "Cannot GET /conexos"). Tenta de novo até ser a tela.
-    for (let tentativa = 1; ; tentativa++) {
-      await pagina.goto(`${LADOS.a.base}/conexos`, { waitUntil: "load", timeout: 120_000 });
-      if (!/Cannot GET/.test(await pagina.content()) || tentativa === 10) break;
-      await esperar(3000);
-    }
-    // Os eventos da tela só existem depois da hidratação.
-    await esperar(3000);
-    // Logo depois de um servidor subir (ou de um desfazer, que recalcula a
-    // base inteira) a tela pode levar mais que os 30 s padrão.
-    await pagina
-      .locator('input[type="file"][accept=".xlsx"]')
-      .setInputFiles(arquivo, { timeout: 180_000 })
-      .catch(async (erro) => {
-        const foto = join(tmpdir(), `e2e-dois-servidores-${rotulo}.png`);
-        await pagina.screenshot({ path: foto }).catch(() => {});
-        throw new Error(`${(erro as Error).message}\n  tela em ${foto}`);
-      });
-    await pagina.getByText("Confirmar importação").waitFor({ timeout: 600_000 });
+    await enviarPlanilha(pagina, arquivo, rotulo);
     await pagina.getByRole("button", { name: /^Importar .* conexos?$/ }).click();
     const limite = Date.now() + 120_000;
     let importId = "";
@@ -653,6 +674,357 @@ const CASOS_IMPORTACAO: Caso[] = [
   },
 ];
 
+// ─── Desfazer, cancelar e varredura (1.4.36) ─────────────────────────────────
+//
+// Para pegar uma máquina "no meio" de um desfazer ou de um cancelamento sem
+// depender da sorte, o roteiro segura uma tabela com uma trava exclusiva
+// (`travarTabela`): quem precisa dela fica parado ali, com a posse viva,
+// pelo tempo que o caso quiser. A varredura de cada servidor roda no máximo
+// uma vez por minuto; cutucando B a cada 3 s por mais de 60 s, ela com
+// certeza passou pela carga enquanto A a segurava.
+
+/** O id do maior erro em Administração › Erros: os casos olham só os de depois. */
+async function marcaDeErros(): Promise<number> {
+  return Number((await queryOne<{ n: number }>(`select max(id) as n from erros_sistema`))?.n ?? 0);
+}
+
+/** Os erros gravados depois de `marca` (origem e mensagem). */
+const errosDesde = (marca: number) =>
+  query<{ origem: string; mensagem: string }>(
+    `select origem, mensagem from erros_sistema where id > @p0 order by id`,
+    [marca],
+  );
+
+/**
+ * Segura `tabela` com uma trava exclusiva numa transação própria, até
+ * `soltar`. `spid` é a sessão do SQL Server que segura (para achar quem
+ * ficou esperando por ela). `tabela` é texto deste roteiro.
+ */
+async function travarTabela(
+  tabela: string,
+): Promise<{ spid: number; soltar: () => Promise<void> }> {
+  const transacao = new sql.Transaction(await getPool());
+  await transacao.begin();
+  const resultado = await new sql.Request(transacao).query<{ spid: number }>(
+    `select top (1) 1 as x from ${tabela} with (tablockx, holdlock);
+     select @@spid as spid`,
+  );
+  const conjuntos = resultado.recordsets as unknown as { spid: number }[][];
+  let solta = false;
+  return {
+    spid: Number(conjuntos[1]?.[0]?.spid),
+    async soltar() {
+      if (solta) return;
+      solta = true;
+      await transacao.commit().catch(() => transacao.rollback().catch(() => {}));
+    },
+  };
+}
+
+/**
+ * Uma requisição qualquer a `lado` (a rota de server function sem id, que
+ * responde 404 na hora): toda requisição dispara a varredura daquele servidor.
+ */
+async function cutucar(lado: Lado): Promise<void> {
+  await fetch(`${LADOS[lado].base}/_serverFn/`, { signal: AbortSignal.timeout(5000) })
+    .then((resposta) => resposta.text())
+    .catch(() => {});
+}
+
+/** Cutuca `lado` a cada 3 s por `ms`: a varredura dele roda ao menos uma vez. */
+async function cutucarPor(lados: Lado[], ms: number): Promise<void> {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) {
+    await Promise.all(lados.map(cutucar));
+    await esperar(3000);
+  }
+}
+
+/** Espera `condicao` ficar verdadeira, conferindo a cada 500 ms, até `ms`. */
+async function esperarQue(condicao: () => Promise<boolean>, ms: number): Promise<boolean> {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) {
+    if (await condicao()) return true;
+    await esperar(500);
+  }
+  return false;
+}
+
+/** Quantas vezes `evento` aparece na saída de `lado` depois do caractere `desde`. */
+const contarEvento = (lado: Lado, evento: string, desde = 0) =>
+  saidaDe(lado).slice(desde).split(`"evento":"${evento}"`).length - 1;
+
+/**
+ * Chama em `lado` a server function `funcao` com `{ auditId }`, montando o
+ * pedido a partir da chamada de andamento que a tela fez (`{ importId }`).
+ */
+function chamarDesfazer(lado: Lado, cookie: string, carga: Carga, auditId: string) {
+  const trocar = (texto: string) =>
+    texto.replaceAll("importId", "auditId").replaceAll(carga.importId, auditId);
+  return chamarComo(
+    lado,
+    cookie,
+    { ...carga.pedido, caminho: trocar(carga.pedido.caminho), corpo: trocar(carga.pedido.corpo) },
+    "desfazerImportacao",
+  );
+}
+
+/** Aplica uma carga pela tela de A, até APLICADA. Devolve também a linha da Auditoria. */
+async function aplicarCarga(
+  pagina: Page,
+  cookie: string,
+  rotulo: string,
+): Promise<{ carga: Carga; auditId: string }> {
+  const carga = await iniciarCarga(pagina, rotulo);
+  const fim = await acompanhar("b", cookie, carga);
+  if (fim.status !== "APLICADA") throw new Error(`a carga ${rotulo} terminou ${fim.status}`);
+  const audit = await queryOne<{ id: string }>(
+    `select id from conexos_audit where import_id = @p0`,
+    [carga.importId],
+  );
+  if (!audit) throw new Error(`a carga ${rotulo} não tem linha na Auditoria`);
+  return { carga, auditId: audit.id };
+}
+
+const lerAuditoria = (auditId: string) =>
+  queryOne<{ desfeito_em: Date | null; desfeito_por: string | null }>(
+    `select desfeito_em, desfeito_por from conexos_audit where id = @p0`,
+    [auditId],
+  );
+
+const CASOS_DESFAZER: Caso[] = [
+  {
+    nome: "Desfazer clicado em A e em B ao mesmo tempo: um desfaz, o outro recebe a recusa de 'já está sendo desfeita'",
+    async rodar({ cookie, pagina }) {
+      const antes = await contarConexos();
+      const { carga, auditId } = await aplicarCarga(pagina, cookie, "d1");
+      await largarTela(pagina);
+      const erros = await marcaDeErros();
+      // `produtos` preso: quem ganhar fica parado no meio do desfazer (depois
+      // de apagar os conexos), e o outro chega com ele ainda rodando.
+      const trava = await travarTabela("produtos");
+      let respostas: { status: number; corpo: string }[] = [];
+      try {
+        const pedidos = Promise.all([
+          chamarDesfazer("a", cookie, carga, auditId),
+          chamarDesfazer("b", cookie, carga, auditId),
+        ]);
+        await esperar(10_000);
+        await trava.soltar();
+        respostas = await pedidos;
+      } finally {
+        await trava.soltar();
+      }
+      const recusas = respostas.filter((resposta) => resposta.corpo.includes("sendo desfeita"));
+      diga(
+        recusas.length === 1,
+        "um dos dois recebeu a recusa 'já está sendo desfeita'",
+        respostas
+          .map((resposta) => `${resposta.status} ${resposta.corpo.slice(0, 300)}`)
+          .join(" | "),
+      );
+      const outra = respostas.find((resposta) => !resposta.corpo.includes("sendo desfeita"));
+      diga(
+        outra?.status === 200 && !outra.corpo.includes("recusa"),
+        "o outro desfez",
+        `${outra?.status} ${outra?.corpo.slice(0, 300)}`,
+      );
+      diga(!(await lerCarga(carga.importId)), "a carga sumiu (o desfazer terminou)");
+      diga(!!(await lerAuditoria(auditId))?.desfeito_em, "a Auditoria marca a carga como desfeita");
+      const depois = await contarConexos();
+      diga(depois === antes, "a base voltou ao que era", `antes ${antes}, depois ${depois}`);
+      const novos = await errosDesde(erros);
+      diga(novos.length === 0, "nenhum erro em Administração › Erros", JSON.stringify(novos));
+    },
+  },
+  {
+    nome: "desfazer DESFAZENDO vivo em A: a varredura de B não o retoma; A morre e B retoma depois do prazo e termina",
+    async rodar({ cookie, pagina }) {
+      const antes = await contarConexos();
+      const { carga, auditId } = await aplicarCarga(pagina, cookie, "d2");
+      await largarTela(pagina);
+      const erros = await marcaDeErros();
+      const trava = await travarTabela("produtos");
+      try {
+        // O desfazer de A fica parado em `produtos`, com a posse viva.
+        void chamarDesfazer("a", cookie, carga, auditId).catch(() => {});
+        const tomou = await esperarQue(async () => {
+          const estado = await lerCarga(carga.importId);
+          return estado?.status === "DESFAZENDO" && !!estado.dono?.startsWith("no-a:");
+        }, 60_000);
+        diga(tomou, "A está desfazendo (DESFAZENDO, com A como dono)");
+        const desdeB = saidaDe("b").length;
+        await cutucarPor(["b"], 70_000);
+        const durante = await lerCarga(carga.importId);
+        diga(
+          durante?.status === "DESFAZENDO" && !!durante.dono?.startsWith("no-a:"),
+          "depois de mais de um minuto de varreduras, a carga continua de A",
+          JSON.stringify(durante),
+        );
+        diga(
+          contarEvento("b", "importacao.desfazer_retomado.inicio", desdeB) === 0,
+          "B não retomou o desfazer de A",
+        );
+
+        // A morre no meio: B só retoma depois que a posse de A vence.
+        const restante = Number((await lerCarga(carga.importId))?.restante_ms ?? 0);
+        const morte = Date.now();
+        await matar("a");
+        await trava.soltar();
+        const vistos: { t: number; dono: string | null }[] = [];
+        const terminou = await esperarQue(async () => {
+          await cutucar("b");
+          const estado = await lerCarga(carga.importId);
+          vistos.push({ t: Date.now() - morte, dono: estado?.dono ?? null });
+          return !estado;
+        }, 5 * 60_000);
+        const cedo = vistos.filter(
+          (visto) => visto.t < restante - 1500 && !!visto.dono?.startsWith("no-b:"),
+        );
+        diga(
+          cedo.length === 0,
+          "enquanto a posse de A valia, B não tomou a carga",
+          `${JSON.stringify(cedo.slice(0, 3))} (posse valia mais ${restante} ms)`,
+        );
+        diga(terminou, "B retomou e terminou o desfazer (a carga sumiu)");
+        diga(
+          contarEvento("b", "importacao.desfazer_retomado.inicio", desdeB) === 1,
+          "B retomou uma vez só",
+        );
+        const auditoria = await lerAuditoria(auditId);
+        diga(
+          !!auditoria?.desfeito_em && auditoria.desfeito_por === "sistema",
+          "a Auditoria marca a carga como desfeita pelo sistema",
+          JSON.stringify(auditoria),
+        );
+        const depois = await contarConexos();
+        diga(depois === antes, "a base voltou ao que era", `antes ${antes}, depois ${depois}`);
+        const novos = await errosDesde(erros);
+        diga(novos.length === 0, "nenhum erro em Administração › Erros", JSON.stringify(novos));
+      } finally {
+        await trava.soltar();
+        if (!processos.a) await subir("a");
+      }
+    },
+  },
+  {
+    nome: "a aplicação de A cai: o desfazer automático de A e a varredura de B disputam a carga, e só um desfaz",
+    async rodar({ cookie, pagina }) {
+      const antes = await contarConexos();
+      const carga = await iniciarCarga(pagina, "d3");
+      await esperarMeio(carga.importId);
+      await largarTela(pagina);
+      const desde = { a: saidaDe("a").length, b: saidaDe("b").length };
+      const erros = await marcaDeErros();
+      // `conexos` preso: o próximo lote da aplicação fica esperando. Derrubar
+      // a sessão dele faz a aplicação falhar de verdade (o `catch` marca
+      // ERRO_APLICACAO e chama o desfazer automático), e o desfazer fica
+      // parado na conferência de conflitos, que lê `conexos`.
+      const trava = await travarTabela("conexos");
+      try {
+        const caiu = await esperarQue(async () => {
+          const presos = await query<{ sessao: number }>(
+            `select session_id as sessao from sys.dm_exec_requests
+              where blocking_session_id = @p0 and command like '%INSERT%'`,
+            [trava.spid],
+          );
+          for (const { sessao } of presos)
+            if (Number.isInteger(Number(sessao)))
+              await execute(`kill ${Number(sessao)}`).catch(() => {});
+          return (await lerCarga(carga.importId))?.status === "ERRO_APLICACAO";
+        }, 120_000);
+        diga(caiu, "a aplicação de A caiu (ERRO_APLICACAO)");
+        // As duas varreduras passam pela carga enquanto o desfazer de A está
+        // parado (a de A também: ela não pode tomar o desfazer de si mesma).
+        await cutucarPor(["a", "b"], 70_000);
+        const durante = await lerCarga(carga.importId);
+        diga(
+          durante?.status === "ERRO_APLICACAO" && !!durante.dono,
+          "a carga continua ERRO_APLICACAO na tela, com um dono desfazendo",
+          JSON.stringify(durante),
+        );
+      } finally {
+        await trava.soltar();
+      }
+      const terminou = await esperarQue(async () => {
+        await cutucar("b");
+        return !(await lerCarga(carga.importId));
+      }, 10 * 60_000);
+      diga(terminou, "o desfazer automático terminou (a carga sumiu)");
+      const inicios =
+        contarEvento("a", "importacao.desfazer_automatico.inicio", desde.a) +
+        contarEvento("b", "importacao.desfazer_automatico.inicio", desde.b);
+      diga(inicios === 1, "um desfazer só começou (A ou B)", `${inicios} começaram`);
+      const depois = await contarConexos();
+      diga(depois === antes, "a base voltou ao que era", `antes ${antes}, depois ${depois}`);
+      const novos = (await errosDesde(erros)).filter(
+        (erro) => !erro.origem.startsWith("Importação › aplicar"),
+      );
+      diga(
+        novos.length === 0,
+        "além da queda da aplicação, nenhum erro em Administração › Erros",
+        JSON.stringify(novos),
+      );
+    },
+  },
+  {
+    nome: "cancelamento em A preso no meio + varredura de B: B não o termina e nada é apagado duas vezes",
+    async rodar({ cookie, pagina }) {
+      void cookie;
+      const arquivo = await gerarPlanilha("c1");
+      try {
+        await enviarPlanilha(pagina, arquivo, "c1");
+      } finally {
+        await unlink(arquivo).catch(() => {});
+      }
+      const pronta = await queryOne<{ id: string }>(
+        `select top (1) id from conexos_import where usuario = @p0 and status = 'PRONTA'
+          order by criado_em desc`,
+        [LOGIN],
+      );
+      if (!pronta) throw new Error("a carga não ficou PRONTA");
+      const importId = pronta.id;
+      const erros = await marcaDeErros();
+      // As linhas de trabalho presas: o cancelamento de A para ao apagá-las.
+      const trava = await travarTabela("conexos_import_linhas");
+      let desdeB = 0;
+      try {
+        // "Cancelar" na conferência cancela a carga (pela tela, em A).
+        await pagina.getByRole("button", { name: "Cancelar", exact: true }).click();
+        const tomou = await esperarQue(async () => {
+          const estado = await lerCarga(importId);
+          return estado?.status === "CANCELANDO" && !!estado.dono?.startsWith("no-a:");
+        }, 60_000);
+        diga(tomou, "A está cancelando (CANCELANDO, com A como dono)");
+        desdeB = saidaDe("b").length;
+        await cutucarPor(["b"], 70_000);
+        const durante = await lerCarga(importId);
+        diga(
+          durante?.status === "CANCELANDO" && !!durante.dono?.startsWith("no-a:"),
+          "depois de mais de um minuto de varreduras, o cancelamento continua de A",
+          JSON.stringify(durante),
+        );
+      } finally {
+        await trava.soltar();
+      }
+      diga(
+        await esperarQue(async () => !(await lerCarga(importId)), 120_000),
+        "solta a tabela, A terminou o cancelamento (a carga sumiu)",
+      );
+      // Um cancelamento que B tivesse começado junto, preso na mesma tabela,
+      // terminaria agora: só depois de soltá-la dá para dizer que não houve.
+      await cutucarPor(["b"], 5000);
+      diga(
+        contarEvento("b", "importacao.cancelamentos_terminados", desdeB) === 0,
+        "B não terminou (nem apagou junto) o cancelamento de A",
+      );
+      const novos = await errosDesde(erros);
+      diga(novos.length === 0, "nenhum erro em Administração › Erros", JSON.stringify(novos));
+      await largarTela(pagina);
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -678,6 +1050,7 @@ export const CASOS: Caso[] = [
     },
   },
   ...CASOS_IMPORTACAO,
+  ...CASOS_DESFAZER,
 ];
 
 async function principal(): Promise<void> {

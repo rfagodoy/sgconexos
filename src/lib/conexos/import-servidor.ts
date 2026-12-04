@@ -802,6 +802,11 @@ export async function executarAplicacao(
       registrar("aviso", "importacao.aplicacao_sem_posse", { importId, fase });
       return;
     }
+    // APLICADA: a posse sai já (1.4.36), e não só no `finally`. A limpeza do
+    // staging abaixo leva segundos numa carga grande, e com a posse na mão o
+    // Desfazer clicado logo depois era recusado como "já está sendo desfeita".
+    // A limpeza não precisa dela: só apaga linhas de trabalho desta carga.
+    await posse.soltar();
     await avisarImportacaoMudou();
 
     // O staging (a planilha inteira, em JSON) não serve mais: o Desfazer usa

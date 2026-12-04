@@ -25,7 +25,9 @@
  * Desde a 1.4.33 o desfazer pela tela SEGURA A TRAVA de importação (status
  * DESFAZENDO, ver `tomarDesfazer`): ninguém grava, gera conexos nem importa
  * enquanto ele roda. Se o processo cair no meio, a varredura
- * (`import-recuperacao`) o retoma — cada passo pode ser repetido.
+ * (`import-recuperacao`) o retoma — cada passo pode ser repetido. Desde a
+ * 1.4.36 todo desfazer roda com a posse da carga no banco (`seNinguemDesfaz`):
+ * a varredura de outra máquina só o retoma quando essa posse vence.
  *
  * Só os mapas de "novo" são consultados (`conexoNovo`, `produtoNovo`,
  * `contratoNovo`, `pessoaNova`, `lookupNovo`). Os mapas de RESOLUÇÃO apontam
@@ -39,6 +41,8 @@ import { recalcularConexos } from "./recalculo";
 import type { CadastroHistorico } from "@/lib/historico/cadastros";
 import type { Fotografia } from "@/lib/historico/diferencas";
 import { executorDireto, registrarVarias } from "@/lib/historico/registrar";
+import { instancia, nomeInstancia } from "@/lib/instancia";
+import { iniciarPulso, sqlDonoVivo, sqlTomarPosse, type Posse } from "@/lib/trava-com-dono";
 import { fotografiasDeContratos } from "@/lib/contratos/historico";
 import { fotografiasDeProdutos } from "@/lib/produtos/historico";
 import {
@@ -203,6 +207,10 @@ export function recusaDeOrdem(posterior: { quando: Date; arquivo: string | null 
  * INTERROMPIDA (ERRO_APLICACAO) cujo desfazer automático foi recusado ou que um
  * administrador liberou: o botão da Auditoria é o caminho que a tela manda
  * usar nesse caso. `false` = não tomou.
+ *
+ * Recusa a carga que OUTRO dono vivo segura (1.4.36): o desfazer, automático
+ * ou pelo botão, que outra máquina ainda está fazendo. Quem chama pela tela já
+ * tem a posse (`seNinguemDesfaz`), e a própria posse não atrapalha.
  */
 export async function tomarDesfazer(importId: string, pedidoPor: string): Promise<boolean> {
   const { TRAVA_SEM_FIM, TRAVA_VIVA } = await import("./import-servidor");
@@ -216,13 +224,16 @@ export async function tomarDesfazer(importId: string, pedidoPor: string): Promis
              where id <> @p0 and ${TRAVA_VIVA})
         and not exists (
             select 1 from tarefas_avulsas with (updlock, holdlock)
-             where status = N'EXECUTANDO')`,
+             where status = N'EXECUTANDO')
+        and (dono = @p3 or not ${sqlDonoVivo("@p3", "@p4")})`,
     // O formato é lido por `importacaoEmAndamento` (sessao.ts) para dizer aos
     // outros usuários quem está desfazendo, e desde quando.
     [
       importId,
       TRAVA_SEM_FIM,
       `Desfazer pedido por ${pedidoPor.slice(0, 300)} em ${new Date().toISOString()}`,
+      instancia(),
+      nomeInstancia(),
     ],
   );
   return alteradas > 0;
@@ -281,30 +292,63 @@ export async function conflitoDesfazer(importId: string): Promise<string | null>
 }
 
 /**
- * As cargas que este processo está desfazendo agora (1.4.3).
+ * Quem está desfazendo cada carga (1.4.3; no banco desde a 1.4.36).
  *
  * Em 29/10/2026 dois Desfazer da mesma carga rodaram juntos (o primeiro falhou
- * na tela com o banco fora do ar e o usuário clicou de novo). Com o desfazer
- * automático são três caminhos — o botão, o fim da aplicação que caiu e a
- * varredura —, e só um pode rodar por carga. O servidor é um processo só.
+ * na tela com o banco fora do ar e o usuário clicou de novo). São quatro
+ * caminhos — o botão, o fim da aplicação que caiu, a varredura (desfazer
+ * automático) e a retomada do desfazer que caiu no meio —, e só um pode rodar
+ * por carga.
+ *
+ * Até a 1.4.35 a guarda era um `Set` na memória do processo. Com duas máquinas
+ * no mesmo banco (1.4.36), o `Set` de B não vê o desfazer de A: os dois
+ * desfaziam a mesma carga, e a varredura de B retomava o desfazer que A ainda
+ * fazia. A guarda passou a ser a posse no banco (`dono`/`vivo_ate`, ver
+ * `trava-com-dono.ts`), tomada numa instrução só: de duas máquinas (ou dois
+ * pedidos do mesmo processo), uma toma e a outra recebe `undefined`.
  */
-const desfazendo = new Set<string>();
 
-export function estaSendoDesfeita(importId: string): boolean {
-  return desfazendo.has(importId);
+/** Alguém (de qualquer máquina, este processo inclusive) segura a carga agora? */
+export async function estaSendoDesfeita(importId: string): Promise<boolean> {
+  const viva = await queryOne<{ x: number }>(
+    `select 1 as x from conexos_import where id = @p0 and ${sqlDonoVivo("@p1", "@p2")}`,
+    [importId, instancia(), nomeInstancia()],
+  );
+  return !!viva;
 }
 
-/** Roda `fn` se ninguém estiver desfazendo a carga; senão devolve `undefined`. */
+/**
+ * Roda `fn` com a posse da carga, se ninguém vivo a segura; senão devolve
+ * `undefined` sem rodar (1.4.36).
+ *
+ * A posse vale enquanto `fn` roda: o pulso a renova a cada minuto, e `fn`
+ * recebe o `sinal`, que aborta se ela se perder (o banco ficou fora além do
+ * prazo e outra máquina assumiu) — passado a `desfazerImportacaoCompleta`, o
+ * desfazer para no próximo passo e não grava mais nada. No fim a posse é
+ * devolvida (`dono`/`vivo_ate` nulos), tenha `fn` dado certo ou não: o
+ * desfazer que falhou fica para a varredura retomar, de qualquer máquina.
+ *
+ * A carga cujo dono é ESTE processo conta como viva (`sqlDonoVivo`): é o que
+ * barra o segundo clique do mesmo servidor. Se a devolução falhar (banco
+ * fora), a carga fica presa a este processo até o prazo vencer.
+ */
 export async function seNinguemDesfaz<R>(
   importId: string,
-  fn: () => Promise<R>,
+  fn: (posse: Posse) => Promise<R>,
 ): Promise<R | undefined> {
-  if (desfazendo.has(importId)) return undefined;
-  desfazendo.add(importId);
+  // Lido ANTES do update: a desistência local conta daqui (ver `iniciarPulso`).
+  const tomadaEm = Date.now();
+  const tomou = await execute(
+    `update conexos_import set ${sqlTomarPosse("@p1")}
+      where id = @p0 and not ${sqlDonoVivo("@p1", "@p2")}`,
+    [importId, instancia(), nomeInstancia()],
+  );
+  if (!tomou) return undefined;
+  const posse = iniciarPulso("conexos_import", "id", importId, tomadaEm);
   try {
-    return await fn();
+    return await fn(posse);
   } finally {
-    desfazendo.delete(importId);
+    await posse.soltar();
   }
 }
 
@@ -373,13 +417,16 @@ export async function apagarRastroDaCarga(importId: string, lote = LOTE_APAGAR):
  * enquanto apaga o que a carga criou. O que sobrar — a planilha guardada, uma
  * linha que chegou no meio — sai com o cabeçalho, pela cascata.
  */
-export async function apagarStagingDaCarga(importId: string): Promise<void> {
+export async function apagarStagingDaCarga(importId: string, sinal?: AbortSignal): Promise<void> {
   for (const tabela of [
     "conexos_import_linhas",
     "conexos_import_pendencias",
     "conexos_import_mapa",
-  ])
+  ]) {
+    // (1.4.36) Posse perdida: para antes da próxima tabela (ver `seNinguemDesfaz`).
+    sinal?.throwIfAborted();
     await apagarEmLotes(tabela, "import_id = @p0", importId);
+  }
 }
 
 export async function desfazerImportacaoCompleta(
@@ -389,7 +436,15 @@ export async function desfazerImportacaoCompleta(
    * clicou em Desfazer. Omitido (desfazer automático, scripts) = o sistema.
    */
   autor: AutorCarga = null,
+  /**
+   * A posse da carga (1.4.36, ver `seNinguemDesfaz`). Abortado, o desfazer para
+   * antes do próximo passo, sem gravar mais nada: outra máquina assumiu a carga
+   * e vai desfazê-la do começo (cada passo pode ser repetido). Omitido nos
+   * roteiros, que não disputam a carga com ninguém.
+   */
+  sinal?: AbortSignal,
 ): Promise<ResultadoDesfazer> {
+  const passo = () => sinal?.throwIfAborted();
   const novos = (tipo: string) =>
     `select valor from conexos_import_mapa where import_id = @p0 and tipo = '${tipo}'`;
   /**
@@ -412,9 +467,11 @@ export async function desfazerImportacaoCompleta(
     );
 
   // 1. Atualizações primeiro — ver o cabeçalho. O rastro fica para o passo 3.
+  passo();
   const rev = await desfazerAtualizacoes(importId, { manterRastro: true, autor });
 
   // 2. O que a carga criou, de filho para pai.
+  passo();
   const conexos = await apagarEmLotes("conexos", `id in (${novos("conexoNovo")})`, importId);
 
   // Produtos na fotografia da tela e da grade (`fotografiasDeProdutos`: a linha
@@ -439,6 +496,7 @@ export async function desfazerImportacaoCompleta(
     .filter((id) => !fotosProdutos.has(id));
   const obrasAntes = await fotografiasDeProdutos(executorDireto, obrasTocadas, "contagem");
 
+  passo();
   for (const tabela of ["elenco_items", "licenciamentos", "reexibicoes"]) {
     await execute(`delete from ${tabela} where produto_id in (${novos("produtoNovo")})`, [
       importId,
@@ -463,6 +521,7 @@ export async function desfazerImportacaoCompleta(
 
   // Daqui em diante, cada cadastro só sai se ninguém mais o usa (1.4.33, ver
   // `USOS_DE_CADASTRO`). O que fica é contado em `mantidos`.
+  passo();
   const produtosApagados = await apagarDevolvendo(
     "produtos",
     `id in (${novos("produtoNovo")}) and ${semUso(USOS_DE_CADASTRO.produtos, "produtos")}`,
@@ -476,6 +535,7 @@ export async function desfazerImportacaoCompleta(
 
   // O contrato com as partes, na forma do cadastro (`fotografiasDeContratos`),
   // lido antes de apagar em blocos de 1.000 ids.
+  passo();
   const idsContratos = await idsDe("contratoNovo");
   const fotosContratos = await fotografiasDeContratos(executorDireto, idsContratos);
   // As partes só do contrato que vai sair: o contrato que fica, fica inteiro.
@@ -497,6 +557,7 @@ export async function desfazerImportacaoCompleta(
   );
   const contratos = contratosApagados.length;
 
+  passo();
   const pessoasApagadas = await apagarDevolvendo(
     "pessoas",
     `id in (${novos("pessoaNova")}) and ${semUso(USOS_DE_CADASTRO.pessoas, "pessoas")}`,
@@ -522,6 +583,7 @@ export async function desfazerImportacaoCompleta(
 
   let lookups = 0;
   for (const [tabela, usos] of Object.entries(LOOKUPS)) {
+    passo();
     const tabelaSql = identificadorSql(tabela);
     const emUso = usos
       .map(
@@ -543,13 +605,14 @@ export async function desfazerImportacaoCompleta(
   // cabeçalho, mas num DELETE só (ver `apagarEmLotes`). O mapa é o último dos
   // filhos porque os passos acima ainda o consultavam. O rastro de ALTERAÇÕES
   // não vai com o cabeçalho: `conexos_import_alteracoes` é sem FK de propósito.
-  await apagarStagingDaCarga(importId);
+  await apagarStagingDaCarga(importId, sinal);
 
   // 3. Recálculo, só do que usa um registro que acabou de ser restaurado. O
   //    insumo restaurado pode pertencer a um contrato ou produto compartilhado
   //    com conexos que não estavam na carga: o escopo segue o rastro até eles.
   //    Era "todos" — numa base de 200 mil conexos, minutos de recálculo para
   //    desfazer uma carga que só tinha criado linhas e não alterado nenhuma.
+  passo();
   const recalculados = await recalcularConexos({ tipo: "alteradosPelaImportacao", importId });
 
   // 4. Só agora saem o rastro e, por último, o cabeçalho (1.4.33). Se o
@@ -557,7 +620,9 @@ export async function desfazerImportacaoCompleta(
   //    lá e o desfazer pode ser repetido do começo: até a 1.4.32 o cabeçalho
   //    saía antes e o rastro num `finally`, e a falha deixava `calc_*` da
   //    carga desfeita sem como recalcular só o que mudou.
+  passo();
   await apagarRastroDaCarga(importId);
+  passo();
   await execute(`delete from conexos_import where id = @p0`, [importId]);
 
   return {

@@ -465,7 +465,9 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
       seNinguemDesfaz,
     } = await import("./import-desfazer");
     // O sistema pode já estar desfazendo esta carga sozinho (1.4.3), ou outro
-    // clique no mesmo botão. Duas ao mesmo tempo, não.
+    // clique no mesmo botão — nesta máquina ou na outra (1.4.36). Duas ao
+    // mesmo tempo, não. Esta consulta só adianta a recusa (antes das
+    // conferências abaixo); quem decide é a posse, tomada em `seNinguemDesfaz`.
     const jaDesfazendo = {
       ...vazio,
       ok: false,
@@ -473,7 +475,7 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
         "Esta carga já está sendo desfeita (pelo sistema, depois da queda, ou por outro " +
         "clique). Aguarde: a Auditoria mostra quando terminar.",
     };
-    if (estaSendoDesfeita(log.import_id)) return jaDesfazendo;
+    if (await estaSendoDesfeita(log.import_id)) return jaDesfazendo;
     if (!(await podeDesfazer(log.import_id)))
       return {
         ...vazio,
@@ -498,21 +500,22 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     // conexos e cadastros, ninguém grava, gera conexos nem inicia outra carga.
     // Se cair no meio, a carga fica DESFAZENDO e a varredura a retoma.
     //
-    // A trava é tomada DENTRO de `seNinguemDesfaz`: entre tomar a trava e
-    // começar, a varredura não pode ver uma carga DESFAZENDO sem dono e
-    // retomá-la por conta própria.
+    // A trava é tomada DENTRO de `seNinguemDesfaz`, com a posse da carga já no
+    // banco (1.4.36): entre tomar a trava e começar, a varredura de nenhuma
+    // máquina pode ver uma carga DESFAZENDO sem dono e retomá-la por conta
+    // própria. O `sinal` da posse para o desfazer se ela se perder no meio.
     const { avisarImportacaoMudou } = await import("./import-servidor");
     let semTrava = false;
     let resultado: Awaited<ReturnType<typeof desfazerImportacaoCompleta>> | undefined;
     try {
-      resultado = await seNinguemDesfaz(importId, async () => {
+      resultado = await seNinguemDesfaz(importId, async (posse) => {
         if (!(await tomarDesfazer(importId, sessao.nome || sessao.login))) {
           semTrava = true;
           return undefined;
         }
         await avisarImportacaoMudou();
         // Quem clicou vai para o histórico de cadastros (1.4.30).
-        return desfazerImportacaoCompleta(importId, sessao);
+        return desfazerImportacaoCompleta(importId, sessao, posse.sinal);
       });
     } finally {
       // Terminou (o cabeçalho saiu e a trava com ele) ou falhou (a carga fica
