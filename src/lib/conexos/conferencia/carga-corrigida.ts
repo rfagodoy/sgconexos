@@ -72,7 +72,9 @@ import {
   type ResultadoCarga,
 } from "./carga-corrigida-tipos";
 import { decidirCelula, valorDoSharepointParaPlanilha } from "./correcao";
-import { comecou, estadoReal, estaRodando, registrarParada, terminou } from "./em-execucao";
+import { comecou, estadoReal, registrarParada } from "./em-execucao";
+import { instancia, nomeInstancia } from "@/lib/instancia";
+import { iniciarPulso, prazoMs, sqlDonoVivo } from "@/lib/trava-com-dono";
 import {
   CHAVE_VENDA_BRUTA_SEM_CONTRATO,
   CHAVE_VENDA_SEM_INSTRUMENTO,
@@ -352,20 +354,41 @@ function linhaGeracao(linha: {
   };
 }
 
-const SELECT_GERACAO = `select id, status, criado_em, usuario, usuario_nome, andamento, mensagem, arquivo_nome, resultado
-  from conferencias_cargas`;
+/**
+ * As colunas da geração. `vivo` (1.4.36): ela tem dono vivo, de qualquer
+ * máquina; `@p<n>`/`@p<n+1>` = `instancia()`/`nomeInstancia()`.
+ */
+const selectGeracao = (pEu: string, pNome: string) =>
+  `select id, status, criado_em, usuario, usuario_nome, andamento, mensagem, arquivo_nome, resultado,
+          case when ${sqlDonoVivo(pEu, pNome)} then 1 else 0 end as vivo
+     from conferencias_cargas`;
+
+type LinhaGeracao = Parameters<typeof linhaGeracao>[0] & { vivo: number | boolean };
 
 export async function obterGeracao(id: string): Promise<GeracaoCarga | null> {
-  const linha = await queryOne<Parameters<typeof linhaGeracao>[0]>(
-    `${SELECT_GERACAO} where id = @p0`,
-    [id],
-  );
-  return linha ? comEstadoReal(linhaGeracao(linha)) : null;
+  const linha = await queryOne<LinhaGeracao>(`${selectGeracao("@p1", "@p2")} where id = @p0`, [
+    id,
+    instancia(),
+    nomeInstancia(),
+  ]);
+  return linha ? comEstadoReal(linha) : null;
 }
 
-/** "GERANDO" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
-function comEstadoReal(geracao: GeracaoCarga): GeracaoCarga {
-  const situacao = estadoReal(geracao.id, geracao.status, geracao.mensagem, ["GERANDO"] as const);
+/**
+ * "GERANDO" só com dono vivo; parada, vira ERRO (1.4.1). Desde a 1.4.36 o
+ * dono vem do banco: a geração que roda na OUTRA máquina não é parada.
+ */
+function comEstadoReal(linha: LinhaGeracao): GeracaoCarga {
+  const geracao = linhaGeracao(linha);
+  const situacao = estadoReal(
+    {
+      id: geracao.id,
+      status: geracao.status,
+      mensagem: geracao.mensagem,
+      vivo: Boolean(Number(linha.vivo)),
+    },
+    ["GERANDO"] as const,
+  );
   return situacao.parada
     ? { ...geracao, status: "ERRO", mensagem: situacao.mensagem, andamento: null }
     : geracao;
@@ -373,11 +396,11 @@ function comEstadoReal(geracao: GeracaoCarga): GeracaoCarga {
 
 export async function planoCargaCorrigida(confId: string): Promise<PlanoCarga> {
   const ctx = await lerContexto(confId);
-  const ultima = await queryOne<Parameters<typeof linhaGeracao>[0]>(
-    `${SELECT_GERACAO} where conferencia_id = @p0 order by criado_em desc offset 0 rows fetch next 1 rows only`,
-    [confId],
+  const ultima = await queryOne<LinhaGeracao>(
+    `${selectGeracao("@p1", "@p2")} where conferencia_id = @p0 order by criado_em desc offset 0 rows fetch next 1 rows only`,
+    [confId, instancia(), nomeInstancia()],
   );
-  return { ...montarPlano(ctx), ultima: ultima ? comEstadoReal(linhaGeracao(ultima)) : null };
+  return { ...montarPlano(ctx), ultima: ultima ? comEstadoReal(ultima) : null };
 }
 
 // ── Geração ─────────────────────────────────────────────────────────────────
@@ -393,23 +416,37 @@ export async function iniciarGeracao(
     throw recusa(400, plano.porqueNao ?? "Não dá para gerar a carga corrigida.");
   const validas = validarEscolhas(plano.itens, escolhas);
   if (!validas.length) throw recusa(400, "Marque ao menos uma correção.");
-  // Só conta a que roda de fato neste processo (1.4.1): a que parou sem
-  // gravar o fim (serviço reiniciou, banco sem espaço) não segura as outras.
-  const rodando = (
-    await query<{ id: string; usuario_nome: string | null }>(
-      `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias_cargas
-        where status = 'GERANDO'`,
-    )
-  ).find((linha) => estaRodando(linha.id));
-  if (rodando)
-    throw recusa(
-      409,
-      `Já há uma carga corrigida sendo gerada (${rodando.usuario_nome ?? "outro usuário"}). Aguarde ela terminar.`,
+  // Só conta a que roda de fato (1.4.1): a que parou sem gravar o fim
+  // (serviço reiniciou, banco sem espaço) não segura as outras. Desde a
+  // 1.4.36 "de fato" é o dono vivo no BANCO, de qualquer das máquinas.
+  const outraGerando = () =>
+    queryOne<{ usuario_nome: string | null }>(
+      `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias_cargas
+        where status = 'GERANDO' and ${sqlDonoVivo("@p0", "@p1")}`,
+      [instancia(), nomeInstancia()],
     );
+  const umaPorVez = (quem: string | null | undefined) =>
+    recusa(
+      409,
+      `Já há uma carga corrigida sendo gerada (${quem ?? "outro usuário"}). Aguarde ela terminar.`,
+    );
+  const rodando = await outraGerando();
+  if (rodando) throw umaPorVez(rodando.usuario_nome);
   const id = `cc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  await execute(
-    `insert into conferencias_cargas (id, conferencia_id, usuario, usuario_nome, status, escolhas, andamento)
-     values (@p0, @p1, @p2, @p3, 'GERANDO', @p4, @p5)`,
+  // (1.4.36) Numa instrução só: confere de novo o "uma por vez" e cria a
+  // geração já com a posse deste processo (sem dono, a outra máquina a
+  // mostraria como interrompida). `updlock, holdlock` faz o pedido simultâneo
+  // esperar este, e então ver a geração nova.
+  // Lido ANTES do insert: a desistência local conta daqui (`iniciarPulso`).
+  const tomadaEm = Date.now();
+  const criou = await execute(
+    `insert into conferencias_cargas
+       (id, conferencia_id, usuario, usuario_nome, status, escolhas, andamento, dono, vivo_ate)
+     select @p0, @p1, @p2, @p3, 'GERANDO', @p4, @p5, @p6,
+            dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset())
+      where not exists (
+        select 1 from conferencias_cargas with (updlock, holdlock)
+         where status = 'GERANDO' and ${sqlDonoVivo("@p6", "@p7")})`,
     [
       id,
       confId,
@@ -417,9 +454,12 @@ export async function iniciarGeracao(
       usuario.nome || usuario.login,
       JSON.stringify(validas),
       JSON.stringify({ fase: FASES_CARGA.preparando }),
+      instancia(),
+      nomeInstancia(),
     ],
   );
-  void executarGeracao(id);
+  if (!criou) throw umaPorVez((await outraGerando())?.usuario_nome);
+  void executarGeracao(id, tomadaEm);
   return { id };
 }
 
@@ -443,11 +483,20 @@ export function validarEscolhas(itens: ItemCarga[], escolhas: EscolhaCarga[]): E
   return out;
 }
 
+/** O erro de quem parou porque a geração não é mais deste processo (1.4.36). */
+function semPosse(id: string): Error {
+  const erro = new Error(`A carga corrigida ${id} não é mais deste servidor.`);
+  erro.name = "AbortError";
+  return erro;
+}
+
+/** Só se a geração ainda é deste processo (1.4.36); senão, para. */
 async function andamento(id: string, progresso: { fase: string; feitas?: number; total?: number }) {
-  await execute(`update conferencias_cargas set andamento = @p1 where id = @p0`, [
-    id,
-    JSON.stringify(progresso),
-  ]);
+  const linhas = await execute(
+    `update conferencias_cargas set andamento = @p1 where id = @p0 and dono = @p2`,
+    [id, JSON.stringify(progresso), instancia()],
+  );
+  if (!linhas) throw semPosse(id);
 }
 
 /** Uma célula a trocar num conexo. */
@@ -477,9 +526,15 @@ interface LinhaCorrecao {
   cor: CorCorrecao;
 }
 
-async function executarGeracao(jobId: string): Promise<void> {
-  // Antes do primeiro await: quem disparou já vê a geração como rodando.
+/**
+ * Gera a carga corrigida `jobId`, que `iniciarGeracao` acabou de criar com a
+ * posse deste processo (1.4.36). `tomadaEm` é o `Date.now()` lido antes do
+ * insert. O pulso renova a posse; o andamento e o fim só gravam se ela ainda
+ * é deste processo, e perdida a posse a geração para sem gravar mais nada.
+ */
+async function executarGeracao(jobId: string, tomadaEm: number): Promise<void> {
   comecou(jobId);
+  const posse = iniciarPulso("conferencias_cargas", "id", jobId, tomadaEm);
   const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-carga-corrigida-"));
   const tempos: Record<string, number> = {};
   const medir = async <T>(nome: string, fn: () => Promise<T>): Promise<T> => {
@@ -713,9 +768,11 @@ async function executarGeracao(jobId: string): Promise<void> {
     const bytes = await readFile(final);
     const pool = await getPool();
     const ok = !teste.bloqueios.length && !teste.divergentes.length;
-    await pool
+    posse.sinal.throwIfAborted();
+    const fim = await pool
       .request()
       .input("id", sql.NVarChar(40), jobId)
+      .input("eu", sql.NVarChar(80), instancia())
       // A reprovada também fica guardada, para o suporte ver o que houve; o
       // download só entrega a PRONTA (`arquivoDaGeracao`).
       .input("conteudo", sql.VarBinary(sql.MAX), bytes)
@@ -733,9 +790,17 @@ async function executarGeracao(jobId: string): Promise<void> {
         `update conferencias_cargas
             set status = @status, conteudo = @conteudo, resultado = @resultado, arquivo_nome = @nome,
                 mensagem = @mensagem, andamento = null, concluida_em = sysdatetimeoffset()
-          where id = @id`,
+          where id = @id and dono = @eu`,
       );
+    if (!fim.rowsAffected[0]) throw semPosse(jobId);
   } catch (erro) {
+    // (1.4.36) Parou porque a geração não é mais deste processo: quem a tomou
+    // cuida dela. Nada de ERRO nem de Administração › Erros.
+    if (posse.perdida() || (erro instanceof Error && erro.name === "AbortError")) {
+      const { registrar } = await import("@/lib/log");
+      registrar("aviso", "carga_corrigida.sem_posse", { geracao: jobId });
+      return;
+    }
     const { registrarErro } = await import("@/lib/log");
     const dono = await queryOne<{ usuario: string | null }>(
       `select usuario from conferencias_cargas where id = @p0`,
@@ -750,14 +815,14 @@ async function executarGeracao(jobId: string): Promise<void> {
     await execute(
       `update conferencias_cargas
           set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset()
-        where id = @p0`,
-      [jobId, `${prefixo}${mensagemDoErro(erro)}`.slice(0, 1000)],
+        where id = @p0 and dono = @p2`,
+      [jobId, `${prefixo}${mensagemDoErro(erro)}`.slice(0, 1000), instancia()],
     ).catch(() =>
       // Nem o ERRO entrou (o banco recusa gravar): a tela lê o motivo daqui.
       registrarParada(jobId, erro, prefixo),
     );
   } finally {
-    terminou(jobId);
+    await posse.soltar();
     await limparTeste(testeId).catch(() => {});
     await rm(pasta, { recursive: true, force: true }).catch(() => {});
   }

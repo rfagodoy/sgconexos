@@ -250,8 +250,9 @@ export default {
     void import("./lib/conexos/recalculo-pendente")
       .then((modulo) => modulo.atenderRecalculoPendente())
       .catch((erro) => avisar("recalculo_pendente.falhou", erro));
-    // Conferência ou carga corrigida que um processo anterior deixou "em
-    // andamento" (1.4.1): grava como interrompida, uma vez por processo.
+    // Conferência ou carga corrigida que ficou "em andamento" sem dono vivo
+    // (1.4.1): grava como interrompida. Desde a 1.4.36 roda a cada 5 min no
+    // máximo, e só numa máquina por vez (o prazo da outra pode vencer).
     void import("./lib/conexos/conferencia/recuperacao")
       .then((modulo) => modulo.recuperarInterrompidas())
       .catch((erro) => avisar("conferencia.recuperacao_falhou", erro));

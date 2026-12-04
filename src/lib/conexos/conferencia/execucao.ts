@@ -11,10 +11,22 @@
  * acompanha pelo `andamento`. `executarConferencia` nunca rejeita — o erro vira
  * status ERRO com a mensagem. Se nem o ERRO puder ser gravado (banco sem
  * espaço), o motivo fica em memória (`em-execucao.ts`) e a tela o mostra.
+ *
+ * Com dono (1.4.36): quem dispara já criou (ou retomou) a conferência com a
+ * posse deste processo (`dono`/`vivo_ate`); aqui o pulso a renova. Toda
+ * gravação de estado é condicional a `dono = eu`, e as gravações em lote
+ * conferem o sinal antes: perdida a posse, a conferência para sem gravar mais
+ * nada — nem o ERRO, nem Administração › Erros. A planilha vem do banco
+ * (`conferencias_arquivo`, migração 056) para um temporário local, só
+ * enquanto esta execução roda.
  */
-import { unlink } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { bulkInsertRows, execute, query, queryOne, type BulkColumn } from "@/db/client";
 import { mensagemDoErro } from "@/db/erros-banco";
+import { instancia } from "@/lib/instancia";
+import { pastaTemporaria } from "@/lib/pasta-temporaria";
+import { iniciarPulso, type Posse } from "@/lib/trava-com-dono";
 import type { CalculadosInput } from "../calculados";
 import { buildApplies } from "../columns-sql";
 import {
@@ -32,7 +44,7 @@ import {
   type Campo,
   type InsumoSp,
 } from "./colunas";
-import { comecou, registrarParada, terminou } from "./em-execucao";
+import { comecou, registrarParada } from "./em-execucao";
 import { lerCabecalhoSp, lerLinhasSp, type LinhaSp } from "./leitura";
 import {
   analisarConexo,
@@ -106,22 +118,41 @@ interface ColunasGravadas {
   origens?: string[];
 }
 
+/** O erro de quem parou porque a conferência não é mais deste processo (1.4.36). */
+function semPosse(id: string): Error {
+  const erro = new Error(`A conferência ${id} não é mais deste servidor.`);
+  erro.name = "AbortError";
+  return erro;
+}
+
+/**
+ * Grava no cabeçalho da conferência só se ela ainda é deste processo (1.4.36).
+ * `texto` é um `update conferencias set … where id = @p0` sem o fim: a guarda
+ * do dono entra aqui, com o último parâmetro. Nenhuma linha = posse perdida.
+ */
+async function gravar(texto: string, params: unknown[]): Promise<void> {
+  const linhas = await execute(`${texto} and dono = @p${params.length}`, [...params, instancia()]);
+  if (!linhas) throw semPosse(String(params[0]));
+}
+
 async function andamento(id: string, progresso: { fase: string; feitas?: number; total?: number }) {
-  await execute(`update conferencias set andamento = @p1 where id = @p0`, [
+  await gravar(`update conferencias set andamento = @p1 where id = @p0`, [
     id,
     JSON.stringify(progresso),
   ]);
 }
 
+/** Grava o ERRO, se a conferência ainda é deste processo; sem a posse, nada. */
 async function falhar(id: string, mensagem: string) {
   await execute(
     `update conferencias set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset()
-      where id = @p0`,
-    [id, mensagem.slice(0, 1000)],
+      where id = @p0 and dono = @p2`,
+    [id, mensagem.slice(0, 1000), instancia()],
   );
 }
 
-async function limparTemporarios(id: string, arquivo: string | null) {
+/** Apaga a área temporária e a planilha guardada (1.4.36: no banco). */
+async function limparTemporarios(id: string) {
   try {
     while (
       (await execute(`delete top (20000) from conferencias_sp where conferencia_id = @p0`, [id])) >
@@ -130,8 +161,9 @@ async function limparTemporarios(id: string, arquivo: string | null) {
   } catch (erro) {
     avisar("conferencia.area_temporaria_nao_limpa", erro, { id });
   }
-  if (arquivo) await unlink(arquivo).catch(() => {});
-  await execute(`update conferencias set arquivo_tmp = null where id = @p0`, [id]).catch(() => {});
+  await execute(`delete from conferencias_arquivo where conferencia_id = @p0`, [id]).catch((erro) =>
+    avisar("conferencia.planilha_nao_apagada", erro, { id }),
+  );
 }
 
 const COLS_SP: BulkColumn[] = [
@@ -167,24 +199,37 @@ export interface DadosLinha {
   i: Partial<Record<keyof CalculadosInput, [unknown, unknown]>>;
 }
 
-export async function executarConferencia(id: string): Promise<void> {
-  // Antes do primeiro await: quem disparou já vê a conferência como rodando.
+/**
+ * Roda a conferência `id`, que quem chama acabou de criar ou retomar com a
+ * posse deste processo (1.4.36). `tomadaEm` é o `Date.now()` lido ANTES da
+ * instrução que tomou a posse (ver `iniciarPulso`).
+ */
+export async function executarConferencia(id: string, tomadaEm: number): Promise<void> {
   comecou(id);
-  let arquivo: string | null = null;
+  const posse: Posse = iniciarPulso("conferencias", "id", id, tomadaEm);
+  let pasta: string | null = null;
+  let semAPosse = false;
   try {
     const cab = await queryOne<{
-      arquivo_tmp: string | null;
       alcance: string;
       import_id: string | null;
       colunas: string | null;
-    }>(`select arquivo_tmp, alcance, import_id, colunas from conferencias where id = @p0`, [id]);
-    if (!cab?.arquivo_tmp)
-      return falhar(
+    }>(`select alcance, import_id, colunas from conferencias where id = @p0`, [id]);
+    const guardada = await queryOne<{ conteudo: Buffer }>(
+      `select conteudo from conferencias_arquivo where conferencia_id = @p0`,
+      [id],
+    );
+    if (!cab || !guardada?.conteudo)
+      return void (await falhar(
         id,
         "O arquivo da conferência não está mais disponível. Envie a planilha de novo.",
-      );
-    arquivo = cab.arquivo_tmp;
-    await execute(`update conferencias set status = 'LENDO' where id = @p0`, [id]);
+      ));
+    // A leitura é em fluxo, de um arquivo: a planilha guardada vai para um
+    // temporário DESTA máquina, apagado no fim desta execução.
+    pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-conferencia-"));
+    const arquivo = join(pasta, "sharepoint.xlsx");
+    await writeFile(arquivo, guardada.conteudo);
+    await gravar(`update conferencias set status = 'LENDO' where id = @p0`, [id]);
     await andamento(id, { fase: FASES_CONFERENCIA.lendo });
 
     // ── 1. Cabeçalho e colunas ─────────────────────────────────────────────
@@ -215,7 +260,7 @@ export async function executarConferencia(id: string): Promise<void> {
       respondido: anterior?.respondido,
     };
     if (faltando.length && !anterior?.respondido) {
-      await execute(
+      await gravar(
         `update conferencias set status = 'COLUNAS', colunas = @p1, andamento = null where id = @p0`,
         [id, JSON.stringify(gravadas)],
       );
@@ -262,7 +307,7 @@ export async function executarConferencia(id: string): Promise<void> {
     }
     const origensNorm = new Set(origens.map(normalizarTexto));
     gravadas.origens = origens;
-    await execute(`update conferencias set colunas = @p1 where id = @p0`, [
+    await gravar(`update conferencias set colunas = @p1 where id = @p0`, [
       id,
       JSON.stringify(gravadas),
     ]);
@@ -286,6 +331,7 @@ export async function executarConferencia(id: string): Promise<void> {
       Object.entries(rec.indices).filter(([campo]) => !ignorados.has(campo as Campo)),
     ) as Partial<Record<Campo, number>>;
     await lerLinhasSp(arquivo, cabecalho.linha, indicesUsados, filtro, async (linhas, lidas) => {
+      posse.sinal.throwIfAborted();
       await bulkInsertRows(
         "conferencias_sp",
         COLS_SP,
@@ -295,7 +341,7 @@ export async function executarConferencia(id: string): Promise<void> {
     });
 
     // ── 4. Comparação em lotes ─────────────────────────────────────────────
-    await execute(`update conferencias set status = 'COMPARANDO' where id = @p0`, [id]);
+    await gravar(`update conferencias set status = 'COMPARANDO' where id = @p0`, [id]);
     const total = ordem;
     const funcoes = new Map(
       (
@@ -511,6 +557,7 @@ export async function executarConferencia(id: string): Promise<void> {
           ]);
         }
       }
+      posse.sinal.throwIfAborted();
       await bulkInsertRows("conferencias_linhas", COLS_LINHA, linhasLote);
       await andamento(id, {
         fase: FASES_CONFERENCIA.comparando,
@@ -584,9 +631,11 @@ export async function executarConferencia(id: string): Promise<void> {
         } satisfies DadosLinha),
       ]);
       if (linhasSoSis.length >= LOTE) {
+        posse.sinal.throwIfAborted();
         await bulkInsertRows("conferencias_linhas", COLS_LINHA, linhasSoSis.splice(0));
       }
     }
+    posse.sinal.throwIfAborted();
     await bulkInsertRows("conferencias_linhas", COLS_LINHA, linhasSoSis);
 
     // ── 6. Motivos, resumo e comparação com a anterior ─────────────────────
@@ -629,6 +678,7 @@ export async function executarConferencia(id: string): Promise<void> {
       };
       linhasMotivo.push([id, chave, i, acumulado.linhas, JSON.stringify(motivo)]);
     });
+    posse.sinal.throwIfAborted();
     await bulkInsertRows(
       "conferencias_motivos",
       [
@@ -680,13 +730,22 @@ export async function executarConferencia(id: string): Promise<void> {
       anterior: anteriorResumo,
       repetidos,
     };
-    await execute(
+    await gravar(
       `update conferencias set status = 'PRONTA', resumo = @p1, andamento = null, mensagem = null,
               concluida_em = sysdatetimeoffset()
         where id = @p0`,
       [id, JSON.stringify(resumo)],
     );
   } catch (erro) {
+    // (1.4.36) Parou porque a conferência não é mais deste processo: quem a
+    // tomou (a recuperação da outra máquina, depois do prazo) cuida dela.
+    // Nada de ERRO nem de Administração › Erros.
+    if (posse.perdida() || (erro instanceof Error && erro.name === "AbortError")) {
+      semAPosse = true;
+      const { registrar } = await import("@/lib/log");
+      registrar("aviso", "conferencia.sem_posse", { conferencia: id });
+      return;
+    }
     // Roda em segundo plano, sem ninguém olhando o console: o erro vai para
     // Administração › Erros (1.2), com quem enviou a planilha.
     const { registrarErro } = await import("@/lib/log");
@@ -704,12 +763,20 @@ export async function executarConferencia(id: string): Promise<void> {
       registrarParada(id, erro, prefixo),
     );
   } finally {
-    terminou(id);
     const st = await queryOne<{ status: string }>(
       `select status from conferencias where id = @p0`,
       [id],
     ).catch(() => null);
-    // Parada em COLUNAS, o arquivo continua: a conferência retoma dele.
-    if (st?.status !== "COLUNAS") await limparTemporarios(id, arquivo);
+    // Parada em COLUNAS, a planilha guardada continua: a conferência retoma
+    // dela, em qualquer máquina. Sem a posse, só limpa se quem a tomou já a
+    // encerrou (a área temporária desta execução não serve a ninguém); se
+    // ainda roda, ela é de lá.
+    const encerrada = st && !["LENDO", "COMPARANDO", "COLUNAS"].includes(st.status);
+    if (semAPosse || posse.perdida() ? encerrada : st?.status !== "COLUNAS")
+      await limparTemporarios(id);
+    // Devolve a posse (só se ainda é deste processo): parada em COLUNAS,
+    // `responderColunas` a toma de novo, de qualquer máquina.
+    await posse.soltar();
+    if (pasta) await rm(pasta, { recursive: true, force: true }).catch(() => {});
   }
 }

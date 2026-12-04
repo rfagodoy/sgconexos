@@ -1025,6 +1025,442 @@ const CASOS_DESFAZER: Caso[] = [
   },
 ];
 
+// ─── Conferência com o SharePoint (1.4.36) ───────────────────────────────────
+//
+// A conferência roda em segundo plano na máquina que recebeu a planilha. Até a
+// 1.4.35 a outra máquina decidia pela própria memória: mostrava como ERRO a
+// conferência viva de A, aceitava uma segunda ao mesmo tempo ("uma por vez"
+// só contava as suas), apagava `conferencias_sp` de A na recuperação do
+// início, e não achava a planilha (no disco de A) quando a resposta das
+// colunas caía nela.
+
+/** Prefixo das server functions no build. */
+const PREFIXO_FUNCOES = "/_serverFn/";
+
+/**
+ * Chama uma server function em `lado` como a tela faria: corpo e resposta no
+ * formato do framework (seroval). Devolve o valor já decodificado.
+ */
+async function chamarFuncao<T>(
+  lado: Lado,
+  cookie: string,
+  nome: string,
+  dados?: unknown,
+  metodo: "GET" | "POST" = "POST",
+): Promise<{ status: number; valor: T | null; corpo: string }> {
+  const { fromCrossJSON, toJSONAsync } = await import("seroval");
+  const carga =
+    dados === undefined ? undefined : JSON.stringify(await toJSONAsync({ data: dados }));
+  let caminho = `${PREFIXO_FUNCOES}${idDaFuncao(nome)}`;
+  const headers: Record<string, string> = {
+    "x-tsr-serverFn": "true",
+    accept: "application/json",
+  };
+  const init: RequestInit = { method: metodo, headers };
+  if (metodo === "GET") {
+    if (carga) caminho += `?payload=${encodeURIComponent(carga)}`;
+  } else if (carga) {
+    headers["content-type"] = "application/json";
+    init.body = carga;
+  }
+  const resposta = await chamar(LADOS[lado].base, cookie, caminho, init);
+  let valor: T | null = null;
+  try {
+    const bruto = fromCrossJSON(JSON.parse(resposta.corpo), { refs: new Map() }) as
+      | { result?: T }
+      | T;
+    valor =
+      bruto && typeof bruto === "object" && "result" in bruto
+        ? ((bruto as { result: T }).result ?? null)
+        : (bruto as T);
+  } catch {
+    // Corpo que não é do framework (erro do servidor): fica `null`.
+  }
+  return { status: resposta.status, valor, corpo: resposta.corpo };
+}
+
+/**
+ * Monta uma planilha NO LAYOUT DO SHAREPOINT com os conexos da base, sem
+ * divergências plantadas (título no topo, SUBTOTAL na linha 4, cabeçalho na 5,
+ * coluna A vazia, percentuais em fração — o de `lib-sharepoint-teste.ts`).
+ *
+ * Em fluxo, do banco direto para o arquivo: `montarPlanilhaSharepoint` junta
+ * os 168 mil conexos e a planilha inteira na memória, e passava de 3 GB — ao
+ * lado dos dois servidores e do navegador, a máquina não aguentava.
+ */
+export async function montarPlanilhaLeve(
+  destino: string,
+  renomear: Record<string, string> = {},
+): Promise<void> {
+  const { consultarEmFluxo } = await import("../src/db/client");
+  const { computeCalculados } = await import("../src/lib/conexos/calculados");
+  const { buildApplies } = await import("../src/lib/conexos/columns-sql");
+  const { CALC_IDS, FROM_INSUMOS, SELECT_CALCULADAS, SELECT_INSUMOS, insumosDaLinha } =
+    await import("../src/lib/conexos/insumos-rf007");
+  const { COLUNAS_SP } = await import("../src/lib/conexos/conferencia/colunas");
+  const wb = new ExcelJS.stream.xlsx.WorkbookWriter({ filename: destino });
+  const ws = wb.addWorksheet("owssvr");
+  ws.addRow(["Direitos Conexos"]).commit();
+  ws.addRow([]).commit();
+  ws.addRow([]).commit();
+  ws.addRow([null, 1, "=SUBTOTAL(9;...)"]).commit();
+  ws.addRow([
+    null,
+    ...COLUNAS_SP.map((coluna) => renomear[coluna.aceitos[0]] ?? coluna.aceitos[0]),
+  ]).commit();
+  for await (const lote of consultarEmFluxo<Record<string, unknown>>(
+    `select c.id as [_id], fn.nome as [_funcao], ${SELECT_INSUMOS}, ${SELECT_CALCULADAS}
+       ${FROM_INSUMOS}${buildApplies([...CALC_IDS, "contratante"])} order by len(c.id), c.id`,
+    [],
+    { lote: 2000 },
+  ))
+    for (const registro of lote) {
+      const insumos = insumosDaLinha(registro);
+      const valores: Record<string, unknown> = {
+        ...insumos,
+        ...(computeCalculados(insumos) as unknown as Record<string, unknown>),
+        id: Number(registro._id),
+        funcao: registro._funcao,
+      };
+      ws.addRow([
+        null,
+        ...COLUNAS_SP.map((coluna) => {
+          const valor = valores[coluna.campo];
+          if (valor === null || valor === undefined) return null;
+          if (coluna.tipo === "pct") return Number(valor) / 100;
+          if (coluna.tipo === "data") return valor ? new Date(`${valor}T00:00:00Z`) : null;
+          return valor;
+        }),
+      ]).commit();
+    }
+  ws.commit();
+  await wb.commit();
+}
+
+/** As duas planilhas do SharePoint do roteiro, montadas da base uma vez só. */
+let planilhasConferencia: { normal: Buffer; renomeada: Buffer } | null = null;
+async function planilhasSharepoint() {
+  if (planilhasConferencia) return planilhasConferencia;
+  const { mkdtemp, readFile, rm } = await import("node:fs/promises");
+  const pasta = await mkdtemp(join(tmpdir(), "e2e-dois-servidores-conf-"));
+  try {
+    const normal = join(pasta, "sharepoint.xlsx");
+    const renomeada = join(pasta, "sharepoint-renomeado.xlsx");
+    await montarPlanilhaLeve(normal);
+    // Como em `verificar-conferencia-e2e.ts`: o sistema não reconhece a
+    // coluna e a conferência para em COLUNAS.
+    await montarPlanilhaLeve(renomeada, { "D.C. Original": "Valor DC original" });
+    planilhasConferencia = { normal: await readFile(normal), renomeada: await readFile(renomeada) };
+    return planilhasConferencia;
+  } finally {
+    await rm(pasta, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/** Envia a planilha à rota da conferência em `lado`. */
+async function enviarConferencia(
+  lado: Lado,
+  cookie: string,
+  bytes: Buffer,
+  nome = "sharepoint.xlsx",
+): Promise<{ status: number; id: string | null; corpo: string }> {
+  const resposta = await chamar(LADOS[lado].base, cookie, "/api/conferencia/enviar", {
+    method: "POST",
+    headers: { "x-arquivo-nome": encodeURIComponent(nome) },
+    body: new Uint8Array(bytes),
+  });
+  let id: string | null = null;
+  try {
+    id = (JSON.parse(resposta.corpo) as { id?: string }).id ?? null;
+  } catch {
+    // recusa em texto
+  }
+  return { status: resposta.status, id, corpo: resposta.corpo };
+}
+
+interface EstadoConferencia {
+  status: string;
+  mensagem: string | null;
+  dono: string | null;
+  colunas: string | null;
+  resumo: string | null;
+  arquivo_tmp: string | null;
+  idade_ms: number;
+  sp: number;
+  arquivo: number;
+  motivos: number;
+  linhas: number;
+}
+
+const lerConferencia = (id: string) =>
+  queryOne<EstadoConferencia>(
+    `select c.status, c.mensagem, c.dono, c.colunas, c.resumo, c.arquivo_tmp,
+            datediff_big(millisecond, c.criado_em, sysdatetimeoffset()) as idade_ms,
+            (select count(*) from conferencias_sp s where s.conferencia_id = c.id) as sp,
+            (select count(*) from conferencias_arquivo f where f.conferencia_id = c.id) as arquivo,
+            (select count(*) from conferencias_motivos m where m.conferencia_id = c.id) as motivos,
+            (select count(*) from conferencias_linhas l where l.conferencia_id = c.id) as linhas
+       from conferencias c where c.id = @p0`,
+    [id],
+  );
+
+const EM_ANDAMENTO_CONF = new Set(["LENDO", "COMPARANDO"]);
+
+/**
+ * Espera a conferência sair de LENDO/COMPARANDO, chamando `aCada` (as leituras
+ * em B) a cada 2 s enquanto ela roda. Devolve o estado final.
+ */
+async function esperarConferencia(
+  id: string,
+  aCada: (estado: EstadoConferencia) => Promise<void> = async () => {},
+  limiteMs = 15 * 60_000,
+): Promise<EstadoConferencia | null> {
+  const limite = Date.now() + limiteMs;
+  for (;;) {
+    const estado = await lerConferencia(id);
+    if (!estado || !EM_ANDAMENTO_CONF.has(estado.status) || Date.now() > limite) return estado;
+    await aCada(estado);
+    await esperar(2000);
+  }
+}
+
+/** O resultado comparável de uma conferência (sem a comparação com a anterior). */
+async function resultadoDe(id: string): Promise<string> {
+  const estado = await lerConferencia(id);
+  const resumo = estado?.resumo ? (JSON.parse(estado.resumo) as Record<string, unknown>) : {};
+  delete resumo.anterior;
+  return JSON.stringify({ resumo, motivos: estado?.motivos, linhas: estado?.linhas });
+}
+
+/** O resultado da conferência que rodou sem interferência (o caso 1). */
+let resultadoDeUmaMaquina: string | null = null;
+
+/** Apaga as conferências e as escolhas de coluna do roteiro. */
+async function limparConferencias(): Promise<void> {
+  // A conferência leva junto área temporária, motivos, linhas e planilha.
+  await execute(`delete from conferencias where usuario = @p0`, [LOGIN]);
+  await execute(`delete from conferencias_colunas where escolhido_por = @p0`, [LOGIN]);
+}
+
+/** Espera nenhuma conferência do roteiro estar rodando (para o caso seguinte). */
+async function esperarConferenciasDoRoteiro(): Promise<void> {
+  const limite = Date.now() + 15 * 60_000;
+  while (Date.now() < limite) {
+    const viva = await queryOne<{ n: number }>(
+      `select count(*) as n from conferencias
+        where usuario = @p0 and status in ('LENDO', 'COMPARANDO')
+          and dono is not null and vivo_ate > sysdatetimeoffset()`,
+      [LOGIN],
+    ).catch(() => null);
+    if (!Number(viva?.n)) return;
+    await esperar(3000);
+  }
+}
+
+const CASOS_CONFERENCIA: Caso[] = [
+  {
+    nome: "conferência rodando em A, lista/detalhe lidos em B: em andamento, nunca ERRO",
+    async rodar({ cookie }) {
+      const { normal } = await planilhasSharepoint();
+      const envio = await enviarConferencia("a", cookie, normal);
+      diga(envio.status === 200 && !!envio.id, "A aceitou a conferência", envio.corpo);
+      if (!envio.id) return;
+      let leituras = 0;
+      const erradas: string[] = [];
+      let donoDeA = true;
+      const fim = await esperarConferencia(envio.id, async (estado) => {
+        if (!estado.dono?.startsWith("no-a:")) donoDeA = false;
+        const lista = await chamarFuncao<{ id: string; status: string }[]>(
+          "b",
+          cookie,
+          "listarConferencias",
+          undefined,
+          "GET",
+        );
+        const detalhe = await chamarFuncao<{ status: string; mensagem: string | null }>(
+          "b",
+          cookie,
+          "obterConferencia",
+          { id: envio.id },
+        );
+        // Só vale o que B disse enquanto ela ainda rodava (lido depois).
+        const depois = await lerConferencia(envio.id!);
+        if (!depois || !EM_ANDAMENTO_CONF.has(depois.status)) return;
+        leituras++;
+        const naLista = lista.valor?.find((item) => item.id === envio.id)?.status;
+        if (naLista !== estado.status && naLista !== depois.status)
+          erradas.push(`lista: ${naLista ?? lista.corpo.slice(0, 200)}`);
+        if (detalhe.valor?.status !== estado.status && detalhe.valor?.status !== depois.status)
+          erradas.push(`detalhe: ${detalhe.valor?.status ?? detalhe.corpo.slice(0, 200)}`);
+      });
+      diga(
+        leituras >= 3,
+        "B leu lista e detalhe várias vezes durante a conferência",
+        `${leituras}`,
+      );
+      diga(donoDeA, "a conferência ficou com dono de A o tempo todo");
+      diga(
+        erradas.length === 0,
+        "B mostrou a conferência em andamento, nunca ERRO",
+        erradas.slice(0, 5).join("; "),
+      );
+      diga(fim?.status === "PRONTA", "a conferência terminou PRONTA", JSON.stringify(fim));
+      // A limpeza vem logo DEPOIS de gravar PRONTA (no `finally`): espera um pouco.
+      diga(
+        await esperarQue(async () => {
+          const agora = await lerConferencia(envio.id!);
+          return Number(agora?.sp) === 0 && Number(agora?.arquivo) === 0;
+        }, 30_000),
+        "e apagou a área temporária e a planilha guardada",
+      );
+      const naLista = await chamarFuncao<{ id: string; status: string }[]>(
+        "b",
+        cookie,
+        "listarConferencias",
+        undefined,
+        "GET",
+      );
+      diga(
+        naLista.valor?.find((item) => item.id === envio.id)?.status === "PRONTA",
+        "B a mostra PRONTA no fim",
+      );
+      if (fim?.status === "PRONTA") resultadoDeUmaMaquina = await resultadoDe(envio.id);
+    },
+  },
+  {
+    nome: "segunda conferência pedida em B enquanto A roda: recusada pela regra uma por vez",
+    async rodar({ cookie }) {
+      const { normal } = await planilhasSharepoint();
+      const envio = await enviarConferencia("a", cookie, normal);
+      diga(envio.status === 200 && !!envio.id, "A aceitou a primeira", envio.corpo);
+      if (!envio.id) return;
+      const rodando = await lerConferencia(envio.id);
+      diga(
+        !!rodando && EM_ANDAMENTO_CONF.has(rodando.status),
+        "a primeira está rodando em A",
+        JSON.stringify(rodando?.status),
+      );
+      const segunda = await enviarConferencia("b", cookie, normal);
+      diga(
+        segunda.status === 409 && /Já há uma conferência em andamento/.test(segunda.corpo),
+        "B recusou a segunda (409, já há uma em andamento)",
+        `${segunda.status} ${segunda.corpo.slice(0, 200)}`,
+      );
+      const fim = await esperarConferencia(envio.id);
+      diga(fim?.status === "PRONTA", "a primeira terminou PRONTA", JSON.stringify(fim?.status));
+      await esperarConferenciasDoRoteiro();
+      // Terminada a primeira, B aceita (a regra não ficou presa).
+      const terceira = await enviarConferencia("b", cookie, normal);
+      diga(terceira.status === 200, "terminada a de A, B aceita uma nova", terceira.corpo);
+      if (terceira.id) await esperarConferencia(terceira.id);
+      await limparConferencias();
+    },
+  },
+  {
+    nome: "B sobe durante conferência de A: conferencias_sp intacta e resultado igual ao de uma máquina",
+    async rodar({ cookie }) {
+      const { normal } = await planilhasSharepoint();
+      // B sobe ANTES (leva segundos) e não recebe requisição nenhuma até a
+      // hora: a primeira requisição é a que dispara a recuperação dele.
+      await resubir("b");
+      const envio = await enviarConferencia("a", cookie, normal);
+      diga(envio.status === 200 && !!envio.id, "A aceitou a conferência", envio.corpo);
+      if (!envio.id) return;
+      const id = envio.id;
+      // Espera a área temporária começar a encher.
+      for (let i = 0; i < 120; i++) {
+        const estado = await lerConferencia(id);
+        if (!estado || !EM_ANDAMENTO_CONF.has(estado.status) || estado.sp > 0) break;
+        await esperar(500);
+      }
+      // A recuperação só olha o que tem mais de 1 minuto, e esta conferência
+      // termina em menos que isso: o roteiro a envelhece (só `criado_em`; a
+      // posse e o resto ficam como A gravou).
+      await execute(
+        `update conferencias set criado_em = dateadd(minute, -2, criado_em) where id = @p0`,
+        [id],
+      );
+      const antes = await lerConferencia(id);
+      diga(
+        !!antes && EM_ANDAMENTO_CONF.has(antes.status) && antes.sp > 0,
+        "envelhecida, a conferência ainda roda em A, com a área temporária enchendo",
+        JSON.stringify({ status: antes?.status, sp: antes?.sp, idade: antes?.idade_ms }),
+      );
+      const desdeB = saidaDe("b").length;
+      await chamarFuncao("b", cookie, "listarConferencias", undefined, "GET");
+      // A recuperação roda em segundo plano em B: 3 s bastam para ela agir.
+      await esperar(3000);
+      const depois = await lerConferencia(id);
+      diga(
+        !!depois && depois.status !== "ERRO",
+        "depois da recuperação de B, não virou ERRO",
+        JSON.stringify({ status: depois?.status, mensagem: depois?.mensagem }),
+      );
+      // Se ainda roda, a área temporária só pode ter crescido.
+      diga(
+        !!depois && !!antes && (!EM_ANDAMENTO_CONF.has(depois.status) || depois.sp >= antes.sp),
+        "conferencias_sp intacta",
+        `antes ${antes?.sp}, depois ${depois?.sp} (${depois?.status})`,
+      );
+      diga(
+        !saidaDe("b").slice(desdeB).includes("conferencia.interrompidas_recuperadas"),
+        "B não recuperou (nem tocou) a conferência de A",
+      );
+      const fim = await esperarConferencia(id);
+      diga(fim?.status === "PRONTA", "a conferência terminou PRONTA", JSON.stringify(fim?.status));
+      const resultado = await resultadoDe(id);
+      diga(
+        resultadoDeUmaMaquina !== null && resultado === resultadoDeUmaMaquina,
+        "resultado igual ao da conferência sem interferência",
+        resultadoDeUmaMaquina === null
+          ? "sem referência: rode junto com o caso 'rodando em A'"
+          : `${resultado.slice(0, 300)} ≠ ${resultadoDeUmaMaquina.slice(0, 300)}`,
+      );
+      await limparConferencias();
+    },
+  },
+  {
+    nome: "conferência para em COLUNAS em A, colunas respondidas em B: conclui",
+    async rodar({ cookie }) {
+      const { renomeada } = await planilhasSharepoint();
+      const envio = await enviarConferencia("a", cookie, renomeada, "sharepoint-renomeado.xlsx");
+      diga(envio.status === 200 && !!envio.id, "A aceitou a conferência", envio.corpo);
+      if (!envio.id) return;
+      const id = envio.id;
+      const parada = await esperarConferencia(id, async () => {}, 5 * 60_000);
+      diga(parada?.status === "COLUNAS", "parou em COLUNAS", JSON.stringify(parada?.status));
+      if (parada?.status !== "COLUNAS") return;
+      diga(parada.arquivo === 1, "a planilha ficou guardada no banco");
+      // B é outra máquina: o disco de A não existe para ela. Some com o que A
+      // deixou no disco (até a 1.4.35, `arquivo_tmp`).
+      if (parada.arquivo_tmp) await unlink(parada.arquivo_tmp).catch(() => {});
+      const faltando =
+        (JSON.parse(parada.colunas ?? "{}") as { faltando?: string[] }).faltando ?? [];
+      diga(faltando.length === 1, "falta uma coluna", JSON.stringify(faltando));
+      const resposta = await chamarFuncao<{ ok: boolean }>("b", cookie, "responderColunas", {
+        id,
+        escolhas: Object.fromEntries(faltando.map((campo) => [campo, "Valor DC original"])),
+      });
+      diga(resposta.valor?.ok === true, "B aceitou a resposta das colunas", resposta.corpo);
+      const fim = await esperarConferencia(id);
+      diga(
+        fim?.status === "PRONTA",
+        "a conferência concluiu (PRONTA)",
+        JSON.stringify({ status: fim?.status, mensagem: fim?.mensagem }),
+      );
+      // A limpeza vem logo DEPOIS de gravar PRONTA (no `finally`): espera um pouco.
+      diga(
+        await esperarQue(async () => {
+          const agora = await lerConferencia(envio.id!);
+          return Number(agora?.sp) === 0 && Number(agora?.arquivo) === 0;
+        }, 30_000),
+        "e apagou a área temporária e a planilha guardada",
+      );
+      await limparConferencias();
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -1051,6 +1487,7 @@ export const CASOS: Caso[] = [
   },
   ...CASOS_IMPORTACAO,
   ...CASOS_DESFAZER,
+  ...CASOS_CONFERENCIA,
 ];
 
 async function principal(): Promise<void> {
@@ -1105,6 +1542,8 @@ async function principal(): Promise<void> {
         await largarTela(sessao.pagina);
         await resubir("a").catch((falha) => console.log(`  · A não voltou: ${falha}`));
         await limparCargas().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
+        await esperarConferenciasDoRoteiro();
+        await limparConferencias().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
       }
     }
   } finally {
@@ -1112,6 +1551,7 @@ async function principal(): Promise<void> {
     await Promise.all([matar("a"), matar("b")]);
     // Servidores fora: o que sobrou das cargas pode ser desfeito sem corrida.
     await limparCargas().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
+    await limparConferencias().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
     await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
     await getPool().then((pool) => pool.close());
   }
