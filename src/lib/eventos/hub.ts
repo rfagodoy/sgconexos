@@ -23,7 +23,8 @@
  * tabela a cada 2 s (`ponte-banco.ts`) e entrega aos conectados DELA, pelas
  * funções `entregar…` abaixo — que não gravam de novo. Com uma máquina só, a
  * ponte lê e não acha nada de outra origem: o comportamento é o de antes. O
- * `poll` de 60 s do cliente continua como rede, sem depender de nada disto.
+ * `poll` de 60 s do cliente continua como rede só para as PERMISSÕES; coluna
+ * e importação não têm poll, e dependem da ponte não perder aviso.
  */
 
 /**
@@ -80,8 +81,8 @@ export type AlvoEvento = "todos" | "usuarios" | "perfil";
  * Grava o aviso em `eventos`, para a outra máquina entregar aos conectados
  * dela (1.4.36). Não espera nem lança: quem publica é uma gravação que já
  * aconteceu (perfil salvo, coluna criada), e o aviso é acessório — se a
- * gravação falhar, o pior caso é a tela da outra máquina ficar velha até o
- * `poll` de 60 s do cliente.
+ * gravação falhar, a tela da outra máquina fica velha: até o `poll` de 60 s
+ * do cliente nas permissões, até o F5 nas colunas e na importação.
  */
 function gravarParaAOutraMaquina(
   alvo: AlvoEvento,

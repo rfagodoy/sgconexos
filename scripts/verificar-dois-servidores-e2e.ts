@@ -2285,6 +2285,56 @@ const CASOS_PRESENCA_EVENTOS: Caso[] = [
     },
   },
   {
+    nome: "presença: a mesma célula pedida em A e em B ao mesmo tempo fica com um só",
+    async rodar({ cookie, pagina }) {
+      // O sinal "sem célula" da tela do roteiro (usuário 1, em B) não pode
+      // cair no meio de uma rodada.
+      await largarTela(pagina);
+      const segunda = await segundaPessoa();
+      const linha = await queryOne<{ id: string }>(`select top (1) id from conexos order by id`);
+      if (!linha) throw new Error("sem conexo na base");
+      type Resposta = { recusada: boolean };
+      const RODADAS = 20;
+      let certas = 0;
+      let ganhouA = 0;
+      const erradas: string[] = [];
+      try {
+        for (let rodada = 0; rodada < RODADAS; rodada++) {
+          // Uma célula nova por rodada: ninguém a tem antes.
+          const celula = { conexoId: linha.id, colId: `e2eCorrida${rodada}` };
+          const [deA, deB] = await Promise.all([
+            chamarFuncao<Resposta>("a", cookie, "sincronizarPresenca", { celula }),
+            chamarFuncao<Resposta>("b", segunda.cookie, "sincronizarPresenca", { celula }),
+          ]);
+          const donos = await queryOne<{ n: number }>(
+            `select count(*) as n from presenca where celula = @p0`,
+            [JSON.stringify([celula.conexoId, celula.colId])],
+          );
+          const umSo =
+            deA.valor !== null &&
+            deB.valor !== null &&
+            deA.valor.recusada !== deB.valor.recusada &&
+            Number(donos?.n) === 1;
+          if (umSo) certas++;
+          else
+            erradas.push(
+              `rodada ${rodada}: A=${deA.status}/${deA.valor?.recusada} B=${deB.status}/${deB.valor?.recusada} linhas=${donos?.n}`,
+            );
+          if (deA.valor?.recusada === false) ganhouA++;
+        }
+        diga(
+          certas === RODADAS,
+          `${certas}/${RODADAS} rodadas com exatamente um dono e o outro recusado (A ganhou ${ganhouA})`,
+          erradas.slice(0, 5).join("; "),
+        );
+      } finally {
+        await chamarFuncao("a", cookie, "sairDaPresenca", {}).catch(() => {});
+        await chamarFuncao("b", segunda.cookie, "sairDaPresenca", {}).catch(() => {});
+        await apagarSegundaPessoa();
+      }
+    },
+  },
+  {
     nome: "aviso: coluna criada em A chega ao cliente conectado em B em até 5 s",
     async rodar({ cookie }) {
       const nomeTecnico = `e2e_ponte_${Date.now().toString(36)}`;

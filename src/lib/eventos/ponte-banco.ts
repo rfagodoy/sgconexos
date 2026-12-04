@@ -16,15 +16,16 @@
  * reinicia não reentrega avisos antigos (a tela que reconecta já relê o que
  * precisa ao reconectar).
  *
- * ⚠️ Limite conhecido: o `id` é IDENTITY, e duas gravações simultâneas podem
- * ficar visíveis fora de ordem (a de id menor confirmada depois da de id
- * maior). Se a ponte ler entre as duas, a de id menor é pulada. É raro (as
- * gravações são instruções únicas, de milissegundos) e a rede continua a
- * mesma de sempre: o `poll` de 60 s do cliente e o sinal de vida de 10 s da
- * presença, que traz o estado inteiro.
+ * Ids fora de ordem: o banco roda com READ_COMMITTED_SNAPSHOT (migração
+ * 028), e a leitura não espera — nem vê — a gravação de id menor ainda não
+ * confirmada. Ler 7 antes do 6 e só andar o ponto perderia o 6 para sempre, e
+ * só o aviso de permissão tem a rede do `poll` de 60 s do cliente (coluna e
+ * importação não têm). Por isso o 6 vira lacuna e é procurado de novo por até
+ * 10 s, na mesma consulta: ver `ponte-leitor.ts`.
  */
 import { avisar } from "@/lib/aviso";
 import type { AlvoEvento } from "./hub";
+import { criarLeitor, filtroDaLeitura, processarLidas } from "./ponte-leitor";
 
 /** De quanto em quanto tempo cada máquina lê `eventos`. */
 export const INTERVALO_PONTE_MS = 2_000;
@@ -80,7 +81,7 @@ async function comecar(): Promise<void> {
   const inicio = await queryOne<{ ultimo: string | null }>(
     `select cast(max(id) as nvarchar(30)) as ultimo from eventos`,
   );
-  let ultimo = inicio?.ultimo ?? "0";
+  const leitor = criarLeitor(Number(inicio?.ultimo ?? 0));
   let lendo = false;
   let proximaFaxina = Date.now() + INTERVALO_FAXINA_MS;
 
@@ -93,20 +94,18 @@ async function comecar(): Promise<void> {
       // As linhas desta máquina vêm sem `dados` (não serão entregues) só para
       // o ponto de partida avançar sobre elas: filtrar `origem <> @eu` na
       // consulta faria cada leitura reler todas as próprias, até a faxina.
+      // Uma consulta só, com as lacunas pendentes junto (`filtroDaLeitura`).
       const linhas = await query<Linha>(
         `select top (${LOTE}) cast(id as nvarchar(30)) as id, origem, alvo,
-                case when origem = @p1 then null else alvos end as alvos, evento,
-                case when origem = @p1 then null else dados end as dados
+                case when origem = @p0 then null else alvos end as alvos, evento,
+                case when origem = @p0 then null else dados end as dados
            from eventos
-          where id > cast(@p0 as bigint)
+          where ${filtroDaLeitura(leitor)}
           order by id`,
-        [ultimo, eu],
+        [eu],
       );
-      for (const linha of linhas) {
-        ultimo = linha.id;
-        if (linha.origem === eu) continue;
+      for (const linha of processarLidas(leitor, linhas, eu, Date.now()))
         await entregar(hub, linha);
-      }
     } catch (erro) {
       avisar("eventos.ponte_falhou", erro);
     } finally {
