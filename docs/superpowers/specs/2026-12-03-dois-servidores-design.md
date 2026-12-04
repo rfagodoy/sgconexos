@@ -117,7 +117,7 @@ Tabela `eventos` (id IDENTITY, tipo, conteúdo JSON, criado_em). `publicar` grav
 ### 8. Limite de tentativas de login por endereço
 
 - O contador vai para uma tabela (`tentativas_login_ip`: ip, falhas, desde), com a mesma regra: 20 falhas em 15 min.
-- O endereço real: hoje só se confia em `X-Forwarded-For` quando a conexão vem de 127.0.0.1 (nginx local). Nova variável `SG_PROXIES_CONFIAVEIS` (lista de IPs/CIDRs, padrão vazio = comportamento atual): se a conexão vem de um deles, usa-se o último endereço do `X-Forwarded-For`. No PRD, configura-se com o IP do NetScaler (ou fica vazia se o nginx/IIS local continuar na frente de cada Node). Entra em `variaveis-ambiente.ts`, `.env.example`, `env.modelo`.
+- O endereço real: hoje só se confia em `X-Forwarded-For` quando a conexão vem de 127.0.0.1 (nginx local). Nova variável `SG_PROXIES_CONFIAVEIS` (lista de IPs/CIDRs, padrão vazio = comportamento atual): se a conexão vem de um deles (ou do loopback), percorre-se o `X-Forwarded-For` da direita para a esquerda pulando os proxies de confiança; o primeiro que não é de confiança é o cliente (portas e `::ffff:` são removidas). No PRD, configura-se SEMPRE com o IP do NetScaler, haja ou não nginx/IIS local na frente de cada Node (sem isso o \"cliente\" seria o próprio NetScaler). Entra em `variaveis-ambiente.ts`, `.env.example`, `env.modelo`.
 
 ### 9. Sessão
 

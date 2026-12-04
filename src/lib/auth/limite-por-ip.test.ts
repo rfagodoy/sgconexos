@@ -11,7 +11,7 @@ vi.mock("@tanstack/react-start/server", () => ({
 }));
 vi.mock("@/db/client", () => ({ query: vi.fn(), execute: vi.fn() }));
 
-import { ipConfiavel, ipDoCliente } from "./limite-por-ip";
+import { ipConfiavel, ipDoCliente, normalizarEndereco } from "./limite-por-ip";
 
 afterEach(() => {
   delete process.env.SG_PROXIES_CONFIAVEIS;
@@ -66,5 +66,66 @@ describe("ipDoCliente (1.4.36)", () => {
     expect(ipDoCliente()).toBe("10.9.9.9");
     delete process.env.SG_PROXIES_CONFIAVEIS;
     expect(ipDoCliente()).toBe("10.1.2.3");
+  });
+});
+
+describe("normalizarEndereco (1.4.36)", () => {
+  it("tira a porta do IPv4 e do IPv6 entre colchetes", () => {
+    expect(normalizarEndereco("200.1.1.1:5432")).toBe("200.1.1.1");
+    expect(normalizarEndereco("[2001:db8::1]:443")).toBe("2001:db8::1");
+    expect(normalizarEndereco("[2001:db8::1]")).toBe("2001:db8::1");
+  });
+  it("IPv6 sem colchetes não é cortado nos dois-pontos", () => {
+    expect(normalizarEndereco("2001:db8::1")).toBe("2001:db8::1");
+    expect(normalizarEndereco("2001:db8::1:443")).toBe("2001:db8::1:443");
+  });
+  it("tira o mapeamento IPv4, com ou sem porta", () => {
+    expect(normalizarEndereco("::ffff:10.1.2.3")).toBe("10.1.2.3");
+    expect(normalizarEndereco("[::ffff:10.1.2.3]:80")).toBe("10.1.2.3");
+  });
+});
+
+describe("ipDoCliente: cadeia de proxies (1.4.36)", () => {
+  it("NetScaler -> nginx local: com o NetScaler na lista, o cliente é o da esquerda", () => {
+    direto = "127.0.0.1";
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
+    encaminhado = "200.1.1.1, 10.5.5.5";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+  });
+  it("mesma cadeia com a lista vazia: o último (o NetScaler), como documentado", () => {
+    direto = "127.0.0.1";
+    encaminhado = "200.1.1.1, 10.5.5.5";
+    expect(ipDoCliente()).toBe("10.5.5.5");
+  });
+  it("máquina única, um nginx local, uma entrada: essa entrada", () => {
+    direto = "127.0.0.1";
+    encaminhado = "200.1.1.1";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+  });
+  it("conexão direta não confiável: o cabeçalho é ignorado", () => {
+    direto = "198.51.100.9";
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
+    encaminhado = "200.1.1.1, 10.5.5.5";
+    expect(ipDoCliente()).toBe("198.51.100.9");
+  });
+  it("portas em todos os saltos são ignoradas (IIS/ARR)", () => {
+    direto = "127.0.0.1";
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.0/24";
+    encaminhado = "200.1.1.1:51234, 10.5.5.5:443, [::ffff:127.0.0.1]:80";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+    encaminhado = "200.1.1.1:60000, 10.5.5.5:443";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+  });
+  it("saltos IPv4 mapeados casam com a lista", () => {
+    direto = "::ffff:127.0.0.1";
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
+    encaminhado = "::ffff:200.1.1.1, ::ffff:10.5.5.5";
+    expect(ipDoCliente()).toBe("200.1.1.1");
+  });
+  it("todos de confiança: vale o da ponta esquerda", () => {
+    direto = "127.0.0.1";
+    process.env.SG_PROXIES_CONFIAVEIS = "10.5.5.5";
+    encaminhado = "10.5.5.5, 127.0.0.1";
+    expect(ipDoCliente()).toBe("10.5.5.5");
   });
 });

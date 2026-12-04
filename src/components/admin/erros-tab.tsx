@@ -246,7 +246,7 @@ export function ErrosTab() {
                       {abrir && (
                         <tr className="border-t bg-muted/20">
                           <td />
-                          <td colSpan={6} className="px-3 py-2">
+                          <td colSpan={8} className="px-3 py-2">
                             <DetalheGrupo grupo={grupo} dias={dias} />
                           </td>
                         </tr>

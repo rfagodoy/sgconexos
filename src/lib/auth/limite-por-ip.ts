@@ -15,7 +15,8 @@
  * quando a conexão é local — de fora, ele seria forjado para escapar do limite.
  * (1.4.36) Atrás do balanceador a conexão vem do IP DELE: `SG_PROXIES_CONFIAVEIS`
  * (IPs e CIDRs separados por vírgula) o inclui na confiança. Sem a variável,
- * vale só o loopback, como sempre.
+ * vale só o loopback, como sempre. No PRD (NetScaler → nginx/IIS local → Node)
+ * a lista leva o IP do NetScaler, haja ou não nginx/IIS local na frente.
  */
 import { BlockList, isIP } from "node:net";
 import { getRequestHeader, getRequestIP } from "@tanstack/react-start/server";
@@ -24,6 +25,22 @@ import { execute, query } from "@/db/client";
 const JANELA_MS = 15 * 60_000;
 const MAXIMO_FALHAS = 20;
 const LOCAIS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * Tira a porta que o IIS/ARR põe no `X-Forwarded-For` (`a.b.c.d:porta`,
+ * `[v6]:porta`) — sem isso cada tentativa cairia num balde novo — e o
+ * mapeamento IPv4 em IPv6. IPv6 sem colchetes não é cortado nos dois-pontos.
+ */
+export function normalizarEndereco(bruto: string): string {
+  let ip = bruto.trim();
+  const colchetes = /^\[([^\]]+)\](?::\d+)?$/.exec(ip);
+  if (colchetes) ip = colchetes[1];
+  else {
+    const v4 = /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(ip);
+    if (v4) ip = v4[1];
+  }
+  return semMapeamento(ip);
+}
 
 /** `::ffff:10.1.2.3` vira `10.1.2.3`, para casar com entradas IPv4. */
 function semMapeamento(ip: string): string {
@@ -82,14 +99,20 @@ export function ipDoCliente(): string {
   // `Request` que entrega não leva o socket); `getRequestIP()` é o reserva.
   const direto = getRequestHeader("x-sg-ip-direto") || (getRequestIP() ?? "");
   const encaminhado = getRequestHeader("x-forwarded-for");
-  if (encaminhado && ipConfiavel(direto, process.env.SG_PROXIES_CONFIAVEIS ?? "")) {
-    const partes = encaminhado
-      .split(",")
-      .map((parte) => parte.trim())
-      .filter(Boolean);
-    return partes[partes.length - 1] ?? direto;
-  }
-  return direto;
+  const lista = process.env.SG_PROXIES_CONFIAVEIS ?? "";
+  if (!encaminhado || !ipConfiavel(direto, lista)) return direto;
+  // Percorre da DIREITA para a ESQUERDA (cada proxy acrescenta o endereço de
+  // quem lhe falou), pulando os proxies em que se confia: o primeiro que não é
+  // de confiança é o cliente. Se todos são, vale o da ponta esquerda. Sem a
+  // lista isso se reduz ao de sempre (um nginx local, uma entrada). Com o
+  // NetScaler na frente de um nginx local, a lista PRECISA ter o IP do
+  // NetScaler; sem ele, o "cliente" seria o próprio NetScaler.
+  const partes = encaminhado
+    .split(",")
+    .map((parte) => normalizarEndereco(parte))
+    .filter(Boolean);
+  for (let i = partes.length - 1; i >= 0; i--) if (!ipConfiavel(partes[i], lista)) return partes[i];
+  return partes[0] ?? direto;
 }
 
 /** Minutos de espera, ou `null` se o endereço pode tentar. */

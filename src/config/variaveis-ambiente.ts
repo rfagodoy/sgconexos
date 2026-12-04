@@ -442,7 +442,8 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     detalhe: [
       "Com dois servidores atrás de um balanceador (1.4.36), toda conexão chega com o",
       "IP DELE; sem esta lista, o limite de 20 senhas erradas por endereço contaria",
-      "todo mundo como um só. Separe por vírgula. Entradas inválidas são ignoradas.",
+      "todo mundo como um só. No PRD informe o IP do NetScaler, haja ou não nginx/IIS",
+      "local na frente do sistema. Separe por vírgula. Entradas inválidas são ignoradas.",
     ],
     destinos: ["modelo-manual"],
     grupo: "ajuste",

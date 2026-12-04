@@ -2494,6 +2494,29 @@ const CASOS_LOGIN: Caso[] = [
           (await tentar("b", IP_LOGIN_OUTRO_E2E, 23)) === 403,
           "outro IP não é afetado (403, e não 429)",
         );
+        // Cabeçalho forjado: o servidor sobrescreve `x-sg-ip-direto`, então
+        // vale a conexão real (loopback, que confia no XFF) e o balde contado
+        // é o do XFF, não o "10.0.0.1" do cabeçalho.
+        await execute(`delete from tentativas_login_ip where ip in (@p0, @p1)`, [
+          IP_LOGIN_E2E,
+          IP_LOGIN_OUTRO_E2E,
+        ]);
+        await chamarFuncao<unknown>(
+          "a",
+          "",
+          "loginAction",
+          { username: "nao-existe-e2e-forjado", password: "errada" },
+          "POST",
+          { "x-sg-ip-direto": "10.0.0.1", "x-forwarded-for": IP_LOGIN_E2E },
+        );
+        const baldes = (await query<{ ip: string }>(`select ip from tentativas_login_ip`)).map(
+          (linha) => linha.ip,
+        );
+        diga(
+          baldes.includes(IP_LOGIN_E2E) && !baldes.includes("10.0.0.1"),
+          "x-sg-ip-direto forjado é sobrescrito: conta o balde do X-Forwarded-For",
+          baldes.join(","),
+        );
       } finally {
         await execute(`delete from tentativas_login_ip where ip in (@p0, @p1)`, [
           IP_LOGIN_E2E,

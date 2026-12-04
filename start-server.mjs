@@ -425,7 +425,8 @@ const servidorHttp = http
     // O endereço da CONEXÃO (1.4.36). Este servidor entrega a aplicação uma
     // `Request` crua, sem o socket: `getRequestIP()` volta vazio, e o limite de
     // login por IP via todo mundo como um endereço só. Sempre sobrescrito aqui:
-    // o que o navegador mandar com esse nome não vale.
+    // o que o navegador mandar com esse nome não vale. (Só aqui: no `vite dev`
+    // este arquivo não roda e o cabeçalho NÃO é sobrescrito — vale só em dev.)
     headers.set("x-sg-ip-direto", req.socket.remoteAddress ?? "");
     res.on("close", () => {
       if (!res.writableEnded) desistencia.abort();
