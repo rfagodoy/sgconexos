@@ -1,7 +1,7 @@
 {
   "name": "sgconexos",
   "private": true,
-  "version": "1.4.35",
+  "version": "1.4.36",
   "sideEffects": false,
   "type": "module",
   "scripts": {

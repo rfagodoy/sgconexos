@@ -22,7 +22,7 @@
  * Use uma base de TESTE (`SQLSERVER_DATABASE=sgconexos_teste`).
  */
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdtemp } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
@@ -64,18 +64,26 @@ function importador(...args: string[]): string {
   return `${resultado.stdout ?? ""}${resultado.stderr ?? ""}`;
 }
 
-/** A conferência apaga o arquivo quando termina: cada uma recebe uma cópia. */
+/**
+ * Uma conferência da planilha `original`, como a rota de envio a cria (1.4.36):
+ * com a posse deste processo e a planilha guardada no banco.
+ */
 async function conferir(original: string): Promise<string> {
   const id = `conf-teste-${Date.now().toString(36)}`;
-  const arquivo = original.replace(/\.xlsx$/, `-${id}.xlsx`);
-  await copyFile(original, arquivo);
+  const { instancia } = await import("../src/lib/instancia");
+  const { prazoMs } = await import("../src/lib/trava-com-dono");
+  const tomadaEm = Date.now();
   await execute(
     `insert into conferencias
-       (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status, arquivo_tmp)
-     values (@p0, @p1, 'E2E', 'sharepoint.xlsx', 0, '', 'BASE', null, 'LENDO', @p2)`,
-    [id, USUARIO, arquivo],
+       (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status,
+        dono, vivo_ate)
+     values (@p0, @p1, 'E2E', 'sharepoint.xlsx', 0, '', 'BASE', null, 'LENDO',
+             @p2, dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset()));
+     insert into conferencias_arquivo (conferencia_id, conteudo, nome)
+     values (@p0, @p3, 'sharepoint.xlsx')`,
+    [id, USUARIO, instancia(), await readFile(original)],
   );
-  await executarConferencia(id);
+  await executarConferencia(id, tomadaEm);
   return id;
 }
 

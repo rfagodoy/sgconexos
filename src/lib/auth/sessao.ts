@@ -95,13 +95,13 @@ export function hashDoToken(token: string): string {
  */
 export async function criarSessao(userId: string): Promise<void> {
   const token = randomBytes(64).toString("base64url");
-  const expira = new Date(Date.now() + DURACAO_MS);
-
-  await execute(`insert into sessions (token, user_id, expira_em) values (@p0, @p1, @p2)`, [
-    hashDoToken(token),
-    userId,
-    expira,
-  ]);
+  // (1.4.36) O prazo sai do relógio do banco, o mesmo que confere a expiração:
+  // duas máquinas com relógios diferentes não encurtam nem alongam a sessão.
+  await execute(
+    `insert into sessions (token, user_id, expira_em)
+     values (@p0, @p1, dateadd(millisecond, ${DURACAO_MS}, sysdatetimeoffset()))`,
+    [hashDoToken(token), userId],
+  );
 
   setCookie(COOKIE, token, {
     httpOnly: true,

@@ -53,12 +53,26 @@ const ler = <T>(texto: string | null | undefined): T | null => {
   }
 };
 
-const SELECT_CAB = `
+/**
+ * O cabeçalho da conferência. `vivo` (1.4.36): ela tem dono vivo, de qualquer
+ * máquina (`sqlDonoVivo`, com `pEu`/`pNome` = `instancia()`/`nomeInstancia()`).
+ */
+const selectCab = async (pEu: string, pNome: string) => {
+  const { sqlDonoVivo } = await import("@/lib/trava-com-dono");
+  return `
   select c.id, c.criado_em, coalesce(c.usuario_nome, c.usuario) as usuario_nome, c.arquivo_nome,
          c.arquivo_tamanho, c.arquivo_hash, c.alcance, c.status, c.mensagem, c.andamento, c.resumo, c.colunas,
+         case when ${sqlDonoVivo(pEu, pNome)} then 1 else 0 end as vivo,
          (select top 1 a.arquivo_nome from conexos_audit a where a.import_id = c.import_id) as carga_nome,
          (select count(*) from conferencias_motivos m where m.conferencia_id = c.id and m.chave not like 'so[_]%') as motivos
     from conferencias c`;
+};
+
+/** `instancia()` e `nomeInstancia()`, os parâmetros de `sqlDonoVivo`. */
+const euENome = async (): Promise<[string, string]> => {
+  const { instancia, nomeInstancia } = await import("@/lib/instancia");
+  return [instancia(), nomeInstancia()];
+};
 
 type LinhaCab = {
   id: string;
@@ -75,12 +89,16 @@ type LinhaCab = {
   colunas: string | null;
   carga_nome: string | null;
   motivos: number;
+  vivo: number | boolean;
 };
 
-/** "Em andamento" só enquanto roda neste processo; parada, vira ERRO (1.4.1). */
+/**
+ * "Em andamento" só com dono vivo; parada, vira ERRO (1.4.1). Desde a 1.4.36
+ * o dono vem do banco: a conferência que roda na OUTRA máquina não é parada.
+ */
 const EM_ANDAMENTO: readonly StatusConferencia[] = ["LENDO", "COMPARANDO"];
 const estado = (linha: LinhaCab) =>
-  estadoReal(linha.id, linha.status, linha.mensagem, EM_ANDAMENTO);
+  estadoReal({ ...linha, vivo: Boolean(Number(linha.vivo)) }, EM_ANDAMENTO);
 
 function item(linha: LinhaCab): ItemHistorico {
   const resumo = ler<ResumoConferencia>(linha.resumo);
@@ -103,7 +121,8 @@ export const listarConferencias = createServerFn({ method: "GET" }).handler(
   async (): Promise<ItemHistorico[]> => {
     await exigirPermissao(PERMISSAO);
     const rows = await query<LinhaCab>(
-      `${SELECT_CAB} order by c.criado_em desc offset 0 rows fetch next 50 rows only`,
+      `${await selectCab("@p0", "@p1")} order by c.criado_em desc offset 0 rows fetch next 50 rows only`,
+      await euENome(),
     );
     return rows.map(item);
   },
@@ -113,7 +132,10 @@ export const obterConferencia = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }): Promise<Conferencia | null> => {
     await exigirPermissao(PERMISSAO);
-    const linha = await queryOne<LinhaCab>(`${SELECT_CAB} where c.id = @p0`, [data.id]);
+    const linha = await queryOne<LinhaCab>(`${await selectCab("@p1", "@p2")} where c.id = @p0`, [
+      data.id,
+      ...(await euENome()),
+    ]);
     if (!linha) return null;
     const motivos =
       linha.status === "PRONTA"
@@ -173,12 +195,44 @@ export const responderColunas = createServerFn({ method: "POST" })
         [campo, cabecalho.slice(0, 400), sessao.login],
       );
     }
-    await execute(`update conferencias set status = 'LENDO', colunas = @p1 where id = @p0`, [
-      data.id,
-      JSON.stringify({ ...colunas, ignorados, respondido: true }),
-    ]);
+    // (1.4.36) Retoma com a posse deste processo, numa instrução só: de dois
+    // cliques (ou das duas máquinas), um retoma e o outro recebe `false`. A
+    // execução que parou em COLUNAS já devolveu a posse; enquanto não devolve,
+    // a conferência ainda é dela. A planilha está no banco: qualquer máquina
+    // retoma. Retomar é voltar a LENDO: vale o "uma por vez" do envio, com a
+    // mesma trava (`updlock, holdlock`, só durante esta instrução).
+    const { sqlDonoVivo, sqlTomarPosse } = await import("@/lib/trava-com-dono");
+    // Lido ANTES do update: a desistência local conta daqui (`iniciarPulso`).
+    const tomadaEm = Date.now();
+    const [eu, maquina] = await euENome();
+    const retomou = await execute(
+      `update conferencias set status = 'LENDO', colunas = @p1, ${sqlTomarPosse("@p2")}
+        where id = @p0 and status = 'COLUNAS' and not ${sqlDonoVivo("@p2", "@p3")}
+          and not exists (
+            select 1 from conferencias o with (updlock, holdlock)
+             where o.status in ('LENDO', 'COMPARANDO') and o.id <> @p0
+               -- dono e vivo_ate sem prefixo aqui são os de o (o escopo mais interno).
+               and ${sqlDonoVivo("@p2", "@p3")})`,
+      [data.id, JSON.stringify({ ...colunas, ignorados, respondido: true }), eu, maquina],
+    );
+    if (!retomou) {
+      // Recusada pelo "uma por vez": a mesma recusa do envio (409).
+      const outra = await queryOne<{ usuario_nome: string | null }>(
+        `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias
+          where status in ('LENDO', 'COMPARANDO') and id <> @p0 and ${sqlDonoVivo("@p1", "@p2")}`,
+        [data.id, eu, maquina],
+      );
+      if (outra) {
+        const { recusar } = await import("@/lib/admin/entrada");
+        recusar(
+          409,
+          `Já há uma conferência em andamento (${outra.usuario_nome ?? "outro usuário"}). Aguarde ela terminar.`,
+        );
+      }
+      return { ok: false };
+    }
     const { executarConferencia } = await import("./execucao");
-    void executarConferencia(data.id);
+    void executarConferencia(data.id, tomadaEm);
     return { ok: true };
   });
 
@@ -187,17 +241,15 @@ export const cancelarConferencia = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     await exigirPermissao(PERMISSAO);
-    const conferencia = await queryOne<{ arquivo_tmp: string | null }>(
-      `select arquivo_tmp from conferencias where id = @p0 and status = 'COLUNAS'`,
-      [data.id],
+    // A planilha guardada (1.4.36: no banco) vai junto, ON DELETE CASCADE.
+    // Só a parada em COLUNAS que ninguém está retomando.
+    const { sqlDonoVivo } = await import("@/lib/trava-com-dono");
+    const apagou = await execute(
+      `delete from conferencias
+        where id = @p0 and status = 'COLUNAS' and not ${sqlDonoVivo("@p1", "@p2")}`,
+      [data.id, ...(await euENome())],
     );
-    if (!conferencia) return { ok: false };
-    if (conferencia.arquivo_tmp) {
-      const { unlink } = await import("node:fs/promises");
-      await unlink(conferencia.arquivo_tmp).catch(() => {});
-    }
-    await execute(`delete from conferencias where id = @p0`, [data.id]);
-    return { ok: true };
+    return { ok: apagou > 0 };
   });
 
 // ── Carga corrigida (1.4.0) ─────────────────────────────────────────────────

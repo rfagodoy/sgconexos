@@ -2,7 +2,10 @@
  * Backup DIÁRIO do banco (1.2, issue #32) — roda pela tarefa agendada que o
  * instalador cria ("SGConexos\Backup diario", 02:00).
  *
- *   node backup-rotina.mjs
+ *   node backup-rotina.mjs --agendado   (a tarefa agendada: um backup por dia)
+ *   node backup-rotina.mjs              (à mão: sempre faz um backup novo)
+ *
+ * Ver "Duas máquinas no mesmo banco (1.4.36)", abaixo.
  *
  * Até a 1.1.14 o instalador só fazia backup na ATUALIZAÇÃO, e o diário ficava
  * documentado para o cliente configurar por conta própria. Na prática, ninguém
@@ -31,6 +34,26 @@
  * Windows mostra como "último resultado". O backup sem conferência entra lá
  * como ALERTA (migração 033) a cada noite, com o mesmo texto, para a tela
  * agrupar as ocorrências; e sai com 0, porque o backup existe.
+ *
+ * Duas máquinas no mesmo banco (1.4.36): o instalador cria a tarefa nas duas,
+ * e as duas disparam às 02:00. A rotina inteira roda dentro da trava
+ * `sgconexos-backup` do SQL Server (`sp_getapplock`, sem esperar): quem
+ * não a consegue (a outra máquina está fazendo um backup agora) sai com 0,
+ * sem erro e sem linha em Administração › Erros.
+ *
+ *   node backup-rotina.mjs --agendado
+ *
+ * é como a TAREFA chama: só aí o dia do último backup agendado fica em
+ * `tarefas_avulsas` (chave `backup-diario`), pela data do RELÓGIO DO
+ * BANCO, e a máquina que chega depois sai com 0, só com uma linha de log:
+ * `backup.ja_feito_hoje` se encontra o dia marcado, `backup.em_andamento` se
+ * encontra a trava ocupada (a outra está fazendo o backup agora). O dia só é
+ * marcado depois de um backup que deu certo.
+ *
+ *   node backup-rotina.mjs
+ *
+ * (à mão, sem argumento) faz SEMPRE um backup, como até a 1.4.35: é o backup
+ * extra antes de uma importação grande. Não confere nem marca o dia.
  */
 import {
   appendFileSync,
@@ -44,6 +67,7 @@ import {
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
+import { hostname } from "node:os";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -224,6 +248,111 @@ export const ALERTA_SEM_CONFERENCIA =
   "conferência completa, peça ao administrador do SQL Server para dar o papel dbcreator ao " +
   "login do sistema; sem isso, este alerta se repete a cada backup.";
 
+/**
+ * Mesmo nome que nomeInstancia() (src/lib/instancia.ts) dá ao sistema: este
+ * script não enxerga src/, então repete a regra (1.4.36).
+ */
+function nomeDaMaquina() {
+  const bruto = (process.env.SG_NOME_INSTANCIA ?? "").trim() || hostname();
+  return bruto.replace(/[^A-Za-z0-9.-]/g, "-").slice(0, 60) || "servidor";
+}
+
+/** Nome da trava do banco que só deixa UMA máquina fazer o backup (1.4.36). */
+export const TRAVA_BACKUP = "sgconexos-backup";
+/** A linha de `tarefas_avulsas` com o dia do último backup feito (1.4.36). */
+export const CHAVE_BACKUP = "backup-diario";
+
+/**
+ * Abre uma transação numa conexão do pool e pede nela a trava `TRAVA_BACKUP`,
+ * sem esperar (1.4.36). Devolve a transação (quem chamou a encerra, o que
+ * solta a trava) ou `null` se outra máquina a segura agora.
+ *
+ * A transação só SEGURA a trava: o BACKUP DATABASE não roda dentro de
+ * transação, e vai pelas outras conexões do pool. Se o processo morre, a
+ * conexão cai e o SQL Server solta a trava sozinho.
+ */
+async function pegarTrava(sql, pool) {
+  const transacao = new sql.Transaction(pool);
+  await transacao.begin();
+  try {
+    const resultado = await new sql.Request(transacao)
+      .input("nome", sql.NVarChar(255), TRAVA_BACKUP)
+      .query(
+        `declare @r int;
+         exec @r = sp_getapplock @Resource = @nome, @LockMode = 'Exclusive',
+                                 @LockOwner = 'Transaction', @LockTimeout = 0;
+         select @r as r`,
+      );
+    // 0 = concedida; negativo = outra sessão a segura.
+    if ((resultado.recordset[0]?.r ?? -999) >= 0) return transacao;
+  } catch (erro) {
+    await soltarTrava(transacao);
+    throw erro;
+  }
+  await soltarTrava(transacao);
+  return null;
+}
+
+/** Encerra a transação da trava sem trocar um erro por outro. */
+async function soltarTrava(transacao) {
+  try {
+    await transacao.rollback();
+  } catch {
+    // Já desfeita pelo SQL Server, ou a conexão caiu: a trava foi junto.
+  }
+}
+
+/**
+ * O dia de hoje pelo relógio do BANCO (AAAA-MM-DD) e o dia do último backup
+ * feito, se houver (1.4.36). Sem a tabela (banco anterior à migração 042),
+ * `feito` vem nulo e o backup segue como sempre.
+ */
+async function diaDoBackup(pool) {
+  const resultado = await pool
+    .request()
+    .input("chave", CHAVE_BACKUP)
+    .query(
+      `select convert(char(10), sysdatetime(), 23) as hoje,
+            case when object_id('dbo.tarefas_avulsas', 'U') is null then null
+                 else (select resultado from tarefas_avulsas
+                        where chave = @chave and status = N'CONCLUIDA') end as feito`,
+    );
+  return { hoje: resultado.recordset[0].hoje, feito: resultado.recordset[0].feito ?? null };
+}
+
+/**
+ * Marca o dia `hoje` como feito (1.4.36). Só depois de um backup que deu
+ * certo. Fica CONCLUIDA, nunca EXECUTANDO: uma linha EXECUTANDO em
+ * `tarefas_avulsas` trava a importação (é como "zerar a carga" a segura).
+ * Falhar aqui não desfaz o backup: vira aviso no log, e o pior caso é a
+ * outra máquina fazer um segundo backup no mesmo dia.
+ */
+async function marcarDia(pool, hoje, destino) {
+  try {
+    await pool
+      .request()
+      .input("chave", CHAVE_BACKUP)
+      .input("hoje", hoje)
+      .input("arquivo", destino.slice(0, 1000))
+      .input("maquina", nomeDaMaquina().slice(0, 40))
+      .query(
+        `if object_id('dbo.tarefas_avulsas', 'U') is not null
+           merge tarefas_avulsas with (holdlock) as t
+           using (select @chave as chave) as s on t.chave = s.chave
+           when matched then update set
+             status = N'CONCLUIDA', processo = @maquina, iniciada_em = sysdatetimeoffset(),
+             concluida_em = sysdatetimeoffset(), arquivo_backup = @arquivo, resultado = @hoje,
+             erro = null
+           when not matched then insert
+             (chave, status, processo, usuario, usuario_nome, concluida_em, arquivo_backup, resultado)
+             values (@chave, N'CONCLUIDA', @maquina, N'(tarefa agendada)', N'Backup diário',
+                     sysdatetimeoffset(), @arquivo, @hoje);`,
+      );
+  } catch (erro) {
+    log("aviso", "backup.dia_nao_marcado", { motivo: erro?.message ?? String(erro) });
+  }
+}
+
 async function registrar(pool, nivel, mensagem, pilha, contexto) {
   try {
     await pool
@@ -232,13 +361,21 @@ async function registrar(pool, nivel, mensagem, pilha, contexto) {
       .input("m", mensagem.slice(0, 2000))
       .input("d", pilha ?? null)
       .input("c", contexto ? JSON.stringify(contexto) : null)
+      .input("s", nomeDaMaquina())
       // Sem a coluna `nivel` (banco ainda sem a migração 033), grava como antes.
       .query(
         `if object_id('dbo.erros_sistema','U') is not null
          begin
            if col_length('dbo.erros_sistema','nivel') is not null
-             insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel)
-             values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n)
+           begin
+             -- (1.4.36) servidor, quando a migração 059 já rodou.
+             if col_length('dbo.erros_sistema','servidor') is not null
+               insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel, servidor)
+               values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n, @s)
+             else
+               insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto, nivel)
+               values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c, @n)
+           end
            else
              insert into erros_sistema (origem, mensagem, detalhe, usuario, contexto)
              values (N'Backup diário', @m, @d, N'(tarefa agendada)', @c)
@@ -257,7 +394,41 @@ async function main() {
   const dias = Math.max(1, Number(process.env.SG_BACKUP_DIAS) || 14);
 
   const pool = await new sql.ConnectionPool(conexao()).connect();
+  let trava = null;
   try {
+    // Duas máquinas (1.4.36): um backup por vez, e o agendado, um por dia.
+    // Ver o cabeçalho.
+    const agendado = process.argv.includes("--agendado");
+    trava = await pegarTrava(sql, pool);
+    if (!trava) {
+      // Evento próprio (1.4.36): "já feito hoje" afirmaria um backup que, neste
+      // momento, ainda está em andamento na outra máquina (e pode falhar).
+      if (agendado)
+        log("info", "backup.em_andamento", {
+          motivo:
+            "outra máquina está fazendo o backup agora; esta não faz outro. " +
+            "Se aquele falhar, o erro aparece em Administração › Erros.",
+          maquina: nomeDaMaquina(),
+        });
+      else
+        log("aviso", "backup.em_andamento", {
+          motivo:
+            "backup em andamento em outro servidor (ou em outra execução desta máquina); " +
+            "nenhum backup novo foi feito. Rode de novo quando ele terminar.",
+          maquina: nomeDaMaquina(),
+        });
+      return;
+    }
+    const { hoje, feito } = await diaDoBackup(pool);
+    if (agendado && feito === hoje) {
+      log("info", "backup.ja_feito_hoje", {
+        motivo: "o backup de hoje já foi feito (por esta ou por outra máquina)",
+        dia: hoje,
+        maquina: nomeDaMaquina(),
+      });
+      return;
+    }
+
     let pasta = process.env.SG_BACKUP_DIR || "";
     if (!pasta) {
       const resultado = await pool
@@ -269,7 +440,9 @@ async function main() {
     if (pasta && !pasta.endsWith(sep)) pasta += sep;
 
     const agora = new Date();
-    const carimbo = `${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}_${dois(agora.getHours())}${dois(agora.getMinutes())}`;
+    // Com os segundos (1.4.36): o backup extra, feito à mão no mesmo minuto do
+    // agendado, não sobrescreve o arquivo dele.
+    const carimbo = `${agora.getFullYear()}${dois(agora.getMonth() + 1)}${dois(agora.getDate())}_${dois(agora.getHours())}${dois(agora.getMinutes())}${dois(agora.getSeconds())}`;
     const destino = `${pasta}${prefixoDiario(banco)}${carimbo}.bak`;
     const alvo = destino.replace(/'/g, "''");
     const nomeBanco = banco.replace(/]/g, "]]");
@@ -304,6 +477,10 @@ async function main() {
       conferido,
       segundos: Math.round((Date.now() - t0) / 1000),
     });
+    // Só o agendado marca o dia (1.4.36): o backup extra, feito à mão, não
+    // dispensa o da noite. O dia é o de quando o backup COMEÇOU, pelo relógio
+    // do banco.
+    if (agendado) await marcarDia(pool, hoje, destino);
 
     // Retenção — só quando a pasta do SQL Server também é visível daqui.
     //
@@ -353,6 +530,7 @@ async function main() {
     await registrar(pool, "erro", `O backup diário falhou: ${motivo(erro)}`, erro?.stack);
     process.exitCode = 1;
   } finally {
+    if (trava) await soltarTrava(trava);
     await pool.close();
   }
 }

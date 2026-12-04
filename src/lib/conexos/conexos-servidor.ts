@@ -1222,7 +1222,7 @@ export async function gravarCamposConexo(
    */
   if (data.celula) {
     const { donoDaCelula } = await import("./presenca-registro");
-    const dono = donoDaCelula(data.id, data.celula, userId);
+    const dono = await donoDaCelula(data.id, data.celula, userId);
     if (dono) {
       throw new ErroHttp(
         409,

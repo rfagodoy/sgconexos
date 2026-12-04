@@ -61,7 +61,7 @@ export const sincronizarPresenca = createServerFn({ method: "POST" })
       voce: string;
     }> => {
       const { userId, nome } = await eu(data.celula !== null);
-      const resultado = sincronizar(userId, nome, data.celula);
+      const resultado = await sincronizar(userId, nome, data.celula);
       // O intervalo vai junto para o cliente não ter uma cópia do número: se o
       // prazo mudar aqui, a tela acompanha sem ninguém lembrar de mexer nos dois.
       // `voce` (1.1.15): o id com que EU apareço em `pessoas`, para a tela
@@ -81,5 +81,5 @@ export const sairDaPresenca = createServerFn({ method: "POST" })
   .validator(z.object({}).optional())
   .handler(async () => {
     const { userId } = await eu();
-    sair(userId);
+    await sair(userId);
   });

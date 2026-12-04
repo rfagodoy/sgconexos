@@ -51,14 +51,36 @@ async function main() {
     [ID, PAIS],
   );
   try {
-    // A guarda: enquanto um desfazer roda, outro não entra.
+    // A guarda: enquanto um desfazer roda, outro não entra. Desde a 1.4.36 é
+    // a posse no banco (`dono`/`vivo_ate`), que vale para as duas máquinas.
     let dentro = false;
     await seNinguemDesfaz(ID, async () => {
-      dentro = estaSendoDesfeita(ID);
+      dentro = await estaSendoDesfeita(ID);
       const segundo = await seNinguemDesfaz(ID, async () => "entrou");
       diga(segundo === undefined, "segundo desfazer da mesma carga é recusado", String(segundo));
     });
-    diga(dentro && !estaSendoDesfeita(ID), "a guarda solta ao terminar");
+    diga(dentro && !(await estaSendoDesfeita(ID)), "a guarda solta ao terminar");
+    // A posse de outra máquina, viva, também barra; vencida, não.
+    await execute(
+      `update conexos_import
+          set dono = N'outra-maquina:1:xxxxxx', vivo_ate = dateadd(minute, 30, sysdatetimeoffset())
+        where id = @p0`,
+      [ID],
+    );
+    const daOutra = await seNinguemDesfaz(ID, async () => "entrou");
+    diga(daOutra === undefined, "com a posse viva de outra máquina, não entra", String(daOutra));
+    await execute(
+      `update conexos_import set vivo_ate = dateadd(second, -1, sysdatetimeoffset()) where id = @p0`,
+      [ID],
+    );
+    const vencida = await seNinguemDesfaz(ID, async () => "entrou");
+    diga(vencida === "entrou", "com a posse da outra vencida, entra", String(vencida));
+    diga(
+      !(await queryOne(`select 1 as x from conexos_import where id = @p0 and dono is not null`, [
+        ID,
+      ])),
+      "e devolve a posse no fim",
+    );
 
     varrerCargasPresas();
     // O fim do desfazer é o carimbo na Auditoria, gravado depois do cabeçalho sair.

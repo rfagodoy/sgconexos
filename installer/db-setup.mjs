@@ -20,6 +20,11 @@
  * aplica migration que faltar. Serve tanto para instalação nova quanto para
  * atualização de versão.
  *
+ * Duas máquinas no mesmo banco (1.4.36): os passos 2 a 4 (e o backup antes
+ * deles) rodam dentro da trava `sgconexos-migracoes:<banco>` do SQL Server; o
+ * instalador da segunda máquina espera a primeira terminar e encontra tudo
+ * aplicado. Ver `comTravaDasMigracoes`.
+ *
  *   5. (1.4.28) com SG_LOGIN_APP, cria ou reaproveita o LOGIN DEDICADO do
  *      sistema e grava ele, e não o login de instalação, no .env. Ver
  *      `loginDedicado`.
@@ -55,7 +60,7 @@ import { createRequire } from "node:module";
 
 const aqui = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const sql = require("mssql");
+export const sql = require("mssql");
 
 // ── .env ao lado do script (se as variáveis ainda não estiverem no ambiente) ──
 function carregarEnv() {
@@ -225,7 +230,7 @@ function opcoesBase() {
   };
 }
 
-function conexao(database) {
+export function conexao(database) {
   return {
     server: process.env.SQLSERVER_HOST || "localhost",
     port: process.env.SQLSERVER_PORT ? Number(process.env.SQLSERVER_PORT) : 1433,
@@ -265,6 +270,349 @@ function semCompressao(erro) {
     (erroDoDriver) =>
       erroDoDriver?.number === 1844 || /compression/i.test(String(erroDoDriver?.message)),
   );
+}
+
+// ── Backup ANTES de alterar o banco (passo 3) ───────────────────────────
+//
+// Migration nao tem volta: `schema_migrations` so registra o que foi
+// aplicado, nao guarda como desfazer. Numa atualizacao de versao, se a
+// migration falhar no meio, o banco fica num estado que nenhum caminho do
+// codigo previu — e o dado do cliente esta la dentro.
+//
+// So faz backup quando ha migration PENDENTE: reinstalar a mesma versao, ou
+// reparar arquivos, nao mexe no banco e nao precisa de copia.
+//
+// ⚠️ O .bak fica no SERVIDOR do SQL Server, nao na maquina onde o instalador
+// roda. Com banco remoto, e no disco do outro servidor que o espaco precisa
+// existir — e e la que o arquivo deve ser procurado depois.
+//
+// Falha aqui SAI COM CODIGO 3 (nao 1), para o instalador poder distinguir
+// "nao consegui a copia de seguranca" de "a atualizacao falhou" e oferecer
+// seguir sem backup.
+async function backupAntesDeMigrar(pool, dbName, pendentes) {
+  if (!pendentes.length) {
+    console.log("· nenhuma migration pendente — backup dispensado");
+    return;
+  }
+  if (process.env.SG_BACKUP_ANTES === "0") {
+    console.log("· backup desligado por SG_BACKUP_ANTES=0");
+    return;
+  }
+
+  const versao = process.env.SG_VERSAO || "nova";
+  const carimbo = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const arquivo = `${dbName}_antes_de_${versao}_${carimbo}.bak`;
+
+  try {
+    // Diretorio padrao de backup da instancia. `InstanceDefaultBackupPath`
+    // existe do SQL Server 2012 em diante; sem ele, o BACKUP sem caminho
+    // resolveria para o diretorio padrao de qualquer forma.
+    const resultado = await pool
+      .request()
+      .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
+    // O SQL Server devolve a pasta COM ou SEM a barra no fim, conforme a
+    // instalacao. Sem a barra, juntar direto dava "...\MSSQL\Backupsgconexos_
+    // antes_de_...bak": um arquivo FORA da pasta de backup, que a limpeza do
+    // backup-rotina.mjs nunca encontra (1.4.33; mesmo cuidado de la).
+    let pasta = resultado.recordset[0].p || "";
+    const sep = pasta.includes("/") ? "/" : "\\";
+    if (pasta && !pasta.endsWith(sep)) pasta += sep;
+    const destino = pasta + arquivo;
+    const alvo = destino.replace(/'/g, "''");
+    const rotulo = `SGConexos antes da versao ${versao}`.replace(/'/g, "''");
+    // CHECKSUM: o SQL Server confere cada pagina ao gravar, e o arquivo pode
+    // ser conferido depois (RESTORE VERIFYONLY ... WITH CHECKSUM).
+    const comando = (comprimir) =>
+      `backup database ${entreColchetes(dbName)} to disk = N'${alvo}' ` +
+      `with init, checksum${comprimir ? ", compression" : ""}, name = N'${rotulo}'`;
+
+    console.log(`· gerando backup: ${destino}`);
+    try {
+      await pool.request().query(comando(true));
+    } catch (erro) {
+      // SQL Server Express nao comprime backup (erro 1844). Ate a 1.4.32 isso
+      // caia em "nao foi possivel gerar o backup" em TODA atualizacao com
+      // mudanca no banco; agora repete sem compressao, como o backup diario.
+      if (!semCompressao(erro)) throw erro;
+      console.log(
+        "· este SQL Server nao comprime backup (edicao Express): repetindo sem compressao",
+      );
+      await pool.request().query(comando(false));
+    }
+    console.log("✓ backup gerado, com CHECKSUM. O arquivo fica no SERVIDOR do SQL Server, em:");
+    console.log(`  ${destino}`);
+    // Para o instalador: e o caminho que ele mostra se a atualizacao falhar.
+    console.log(`BACKUP_ARQUIVO=${destino}`);
+  } catch (erro) {
+    console.error("");
+    console.error("=== NAO FOI POSSIVEL GERAR O BACKUP ===");
+    console.error(
+      `As ${pendentes.length} atualizacao(oes) pendente(s) do banco NAO foram aplicadas.`,
+    );
+    console.error(`Motivo: ${motivoDoErro(erro)}`);
+    console.error("");
+    console.error(
+      `Causas comuns: o login "${process.env.SQLSERVER_USER}" nao tem a permissao ` +
+        `BACKUP DATABASE, ou falta espaco no disco do servidor SQL.`,
+    );
+    await pool.close();
+    process.exit(3);
+  }
+}
+
+/** Nome da trava do banco que só deixa UM instalador migrar por vez (1.4.36). */
+export const TRAVA_MIGRACOES = "sgconexos-migracoes";
+/**
+ * O nome da trava leva o nome do banco: ela fica no `master` (ver
+ * `comTravaDasMigracoes`), e QAS e PRD podem estar na mesma instância.
+ */
+export const nomeDaTravaDeMigracoes = (dbName) => `${TRAVA_MIGRACOES}:${dbName}`.slice(0, 255);
+/** Quanto o segundo instalador espera o primeiro terminar: 10 min (1.4.36). */
+export const ESPERA_MIGRACOES_MS = 600000;
+
+/**
+ * Executa `fn` segurando a trava `sgconexos-migracoes:<banco>` do SQL Server
+ * (1.4.36).
+ *
+ * O PRD roda em duas máquinas com o MESMO banco, e o instalador roda nas
+ * duas. Ao mesmo tempo, as duas liam `schema_migrations`, achavam a mesma
+ * migration pendente e a aplicavam duas vezes: a segunda quebrava na chave de
+ * `schema_migrations`, ou pior, repetia o que não era idempotente. Agora
+ * quem chega depois ESPERA (até `esperaMs`) a primeira terminar, e então lê
+ * `schema_migrations` de novo e encontra tudo aplicado.
+ *
+ * A trava pertence a uma transação aberta numa conexão separada, que só a
+ * segura (`sp_getapplock` com @LockOwner = 'Transaction'); o backup e as
+ * migrations correm nas conexões de `pool`. Se este processo morre, a conexão
+ * cai e o SQL Server solta a trava sozinho. Mesmo desenho de
+ * src/db/trava-do-banco.ts, que este script não enxerga.
+ *
+ * O pedido da trava tem o próprio tempo limite, maior que a espera: com o
+ * limite de um pedido comum, o driver cancelaria a espera antes da hora.
+ */
+export async function comTravaDasMigracoes(pool, dbName, fn, esperaMs = ESPERA_MIGRACOES_MS) {
+  const nome = nomeDaTravaDeMigracoes(dbName);
+  // A conexão da trava fica no `master`, e não no banco do sistema: a
+  // migration 028 faz ALTER DATABASE ... WITH ROLLBACK IMMEDIATE, que derruba
+  // toda conexão ligada ao banco, inclusive a que segurasse a trava (e a da
+  // outra máquina, esperando por ela). Sem acesso ao `master`, a trava fica
+  // no próprio banco, e a 028 ainda pode derrubá-la (e soltá-la antes da
+  // hora). Isso só acontece numa base em que a 028 está pendente: um banco
+  // NOVO (ou anterior à 1.4.x). Num banco já migrado até a 028, o recurso
+  // funciona igual no próprio banco.
+  let dedicada = null;
+  try {
+    dedicada = await new sql.ConnectionPool({
+      ...conexao("master"),
+      pool: { max: 1, min: 0 },
+    }).connect();
+  } catch (erro) {
+    console.log(
+      `· sem acesso ao banco master (${erro?.message || erro}): a trava das migrations fica no ` +
+        "próprio banco",
+    );
+  }
+  const transacao = new sql.Transaction(dedicada ?? pool);
+  try {
+    await transacao.begin();
+    console.log("· pedindo a trava das migrations (outra máquina pode estar atualizando o banco)");
+    const pedido = new sql.Request(transacao, { requestTimeout: esperaMs + 60000 });
+    pedido.input("nome", sql.NVarChar(255), nome);
+    pedido.input("espera", sql.Int, esperaMs);
+    const resultado = await pedido.query(
+      `declare @r int;
+       exec @r = sp_getapplock @Resource = @nome, @LockMode = 'Exclusive',
+                               @LockOwner = 'Transaction', @LockTimeout = @espera;
+       select @r as r`,
+    );
+    // 0 = concedida, 1 = concedida depois de esperar; negativo = não conseguiu.
+    const codigo = resultado.recordset[0]?.r ?? -999;
+    if (codigo < 0)
+      throw new Error(
+        `outra instalação está atualizando este banco há mais de ${Math.round(esperaMs / 60000)} ` +
+          `minutos (trava "${nome}", código ${codigo}). Espere ela terminar e rode de novo.`,
+      );
+    if (codigo === 1)
+      console.log("· outra máquina estava atualizando o banco: esperei ela terminar");
+  } catch (erro) {
+    await desfazerTrava(transacao, dedicada);
+    throw erro;
+  }
+  let saida;
+  try {
+    saida = await fn();
+  } catch (erro) {
+    await desfazerTrava(transacao, dedicada);
+    throw erro;
+  }
+  // O trabalho já está feito: um commit que falha aqui (a conexão da trava
+  // caiu) só quer dizer que a trava foi solta antes da hora, não que a
+  // atualização falhou.
+  try {
+    await transacao.commit();
+  } catch (erro) {
+    console.log(
+      `· a trava das migrations foi solta antes do fim (${erro?.message || erro}); ` +
+        "as atualizações do banco foram aplicadas",
+    );
+  }
+  await dedicada?.close().catch(() => {});
+  return saida;
+}
+
+/** Desfaz a transação da trava (o que a solta) sem trocar o erro original. */
+async function desfazerTrava(transacao, dedicada) {
+  try {
+    await transacao.rollback();
+  } catch {
+    // Já desfeita pelo SQL Server, ou a conexão caiu: a trava foi junto.
+  }
+  await dedicada?.close().catch(() => {});
+}
+
+/**
+ * Passos 2 a 5 da instalação: schema (só em base nova), backup antes de
+ * migrar, as migrations pendentes e os cadastros básicos, TODOS dentro da
+ * trava das migrations
+ * (1.4.36, ver `comTravaDasMigracoes`). Exportada para o roteiro de duas
+ * máquinas (scripts/verificar-backup-e2e.ts) poder chamá-la sem o resto do
+ * setup.
+ *
+ * `dir` é a pasta com init.sql e migrations/ (ver `localBanco`). Devolve
+ * quantas migrations esta chamada aplicou.
+ */
+export function etapaDasMigracoes({ pool, dbName, dir, esperaMs }) {
+  return comTravaDasMigracoes(pool, dbName, () => etapaSemTrava({ pool, dbName, dir }), esperaMs);
+}
+
+async function etapaSemTrava({ pool, dbName, dir }) {
+  // 2. Schema completo — só numa base nova (init.sql não é idempotente).
+  const jaTemSchema = await pool.request().query(`select object_id('dbo.managed_users','U') as id`);
+  if (!jaTemSchema.recordset[0].id) {
+    await pool.request().batch(readFileSync(join(dir, "init.sql"), "utf8"));
+    console.log("✓ schema criado (init.sql)");
+  } else {
+    console.log("· schema já existe — pulando init.sql");
+  }
+
+  // 4. Migrations pendentes + controle de versão. Lidas só DEPOIS de obtida a
+  //    trava (1.4.36): a outra máquina pode ter acabado de aplicar tudo.
+  await pool.request().batch(`
+    IF OBJECT_ID('dbo.schema_migrations','U') IS NULL
+      CREATE TABLE schema_migrations (
+        nome NVARCHAR(200) NOT NULL CONSTRAINT pk_schema_migrations PRIMARY KEY,
+        aplicado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_schema_migrations_data DEFAULT SYSDATETIMEOFFSET()
+      );`);
+  const aplicadas = new Set(
+    (await pool.request().query(`select nome from schema_migrations`)).recordset.map(
+      (linha) => linha.nome,
+    ),
+  );
+  const migDir = join(dir, "migrations");
+  const arquivos = existsSync(migDir)
+    ? readdirSync(migDir)
+        .filter((arquivo) => arquivo.endsWith(".sql"))
+        .sort()
+    : [];
+  const pendentes = arquivos.filter((arquivo) => !aplicadas.has(arquivo));
+
+  // Banco MAIS NOVO que este pacote (1.4.22): há migration aplicada que este
+  // instalador não conhece. Acontece ao voltar para a versão anterior depois
+  // de uma atualização, ou ao restaurar o backup de um ambiente mais novo. O
+  // sistema pode pedir ao banco algo que mudou de forma; por isso o aviso, e
+  // não uma recusa — voltar à versão anterior é um caminho previsto.
+  const desconhecidas = [...aplicadas].filter((nome) => !arquivos.includes(nome)).sort();
+  if (arquivos.length && desconhecidas.length) {
+    console.log("");
+    console.log("=== AVISO: O BANCO ESTA NUMA VERSAO MAIS NOVA QUE ESTE INSTALADOR ===");
+    console.log(
+      `O banco tem ${desconhecidas.length} atualizacao(oes) que este pacote nao conhece: ` +
+        desconhecidas.join(", "),
+    );
+    console.log("Instale a versao do sistema que corresponde ao banco.");
+    // Fecha o bloco: o instalador mostra na tela o que esta entre o marcador e
+    // o proximo "===" (1.4.33; antes este aviso so ia para o registro).
+    console.log("=== fim ===");
+    console.log("");
+  }
+
+  // 3. Backup ANTES de alterar o banco (ver `backupAntesDeMigrar`).
+  await backupAntesDeMigrar(pool, dbName, pendentes);
+
+  let aplicou = 0;
+  for (const nome of pendentes) {
+    const texto = readFileSync(join(migDir, nome), "utf8");
+    const lotes = texto
+      .split(/^\s*GO\s*$/gim)
+      .map((trecho) => trecho.trim())
+      .filter(Boolean);
+    // Cada migration inteira numa TRANSACAO (1.4.22): se um lote falha, nada
+    // dela fica no banco, e a proxima tentativa recomeca do mesmo ponto. Antes,
+    // uma falha no meio deixava a migration aplicada pela metade e sem registro.
+    // A que traz o marcador `-- SEM-TRANSACAO` roda como antes: e para o
+    // comando que o SQL Server nao aceita dentro de transacao (ALTER DATABASE).
+    const tx = /^\s*--\s*SEM-TRANSACAO\b/im.test(texto) ? null : new sql.Transaction(pool);
+    const pedido = () => (tx ? new sql.Request(tx) : pool.request());
+    if (tx) {
+      await tx.begin();
+      await pedido().batch("set xact_abort on");
+    }
+    try {
+      for (const lote of lotes) {
+        const req = pedido();
+        // O PRINT da migration vai para o log da atualização (044 lista os rateios
+        // que não conseguiu converter).
+        req.on("info", (i) => console.log(`  ${i.message}`));
+        await req.batch(lote);
+      }
+      await pedido()
+        .input("nome", nome)
+        .query(`insert into schema_migrations (nome) values (@nome)`);
+      if (tx) {
+        await pedido().batch("set xact_abort off");
+        await tx.commit();
+      }
+    } catch (erro) {
+      if (tx) {
+        try {
+          await tx.rollback();
+        } catch {
+          // Com XACT_ABORT o proprio SQL Server ja desfez a transacao.
+        }
+        console.error(
+          `✗ migration ${nome} falhou e foi desfeita por inteiro: nada dela ficou no banco.`,
+        );
+      } else {
+        console.error(
+          `✗ migration ${nome} falhou (roda fora de transacao: pode ter ficado pela metade).`,
+        );
+      }
+      throw erro;
+    }
+    console.log(`✓ migration ${nome}`);
+    aplicou++;
+  }
+  console.log(aplicou ? `✓ ${aplicou} migration(s) aplicada(s)` : "· nenhuma migration pendente");
+
+  // 5. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
+  //    por `if not exists`), então numa atualização de versão ele repõe o que
+  //    faltar sem tocar no que o cliente já editou pelas telas. Dentro da
+  //    trava (1.4.36): duas máquinas ao mesmo tempo passariam as duas pelo
+  //    `if not exists` e gravariam o mesmo cadastro duas vezes.
+  const seedConfig = join(dir, "seed-config.sql");
+  if (existsSync(seedConfig)) {
+    const lotes = readFileSync(seedConfig, "utf8")
+      .split(/^\s*GO\s*$/gim)
+      .map((trecho) => trecho.trim())
+      .filter(Boolean);
+    for (const lote of lotes) await pool.request().batch(lote);
+    const contagem = await pool.request().query(`select count(*) as n from funcoes`);
+    console.log(`✓ cadastros básicos aplicados (${contagem.recordset[0].n} funções)`);
+  } else {
+    console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
+  }
+
+  return aplicou;
 }
 
 async function main() {
@@ -342,216 +690,9 @@ async function main() {
   }
   const passouParaSimple = log && decisaoLog === "1" && (await passarParaSimple(pool, dbName));
 
-  // 2. Schema completo — só numa base nova (init.sql não é idempotente).
-  const jaTemSchema = await pool.request().query(`select object_id('dbo.managed_users','U') as id`);
-  if (!jaTemSchema.recordset[0].id) {
-    await pool.request().batch(readFileSync(join(dir, "init.sql"), "utf8"));
-    console.log("✓ schema criado (init.sql)");
-  } else {
-    console.log("· schema já existe — pulando init.sql");
-  }
-
-  // ── 3. Backup ANTES de alterar o banco ──────────────────────────────────
-  //
-  // Migration nao tem volta: `schema_migrations` so registra o que foi
-  // aplicado, nao guarda como desfazer. Numa atualizacao de versao, se a
-  // migration falhar no meio, o banco fica num estado que nenhum caminho do
-  // codigo previu — e o dado do cliente esta la dentro.
-  //
-  // So faz backup quando ha migration PENDENTE: reinstalar a mesma versao, ou
-  // reparar arquivos, nao mexe no banco e nao precisa de copia.
-  //
-  // ⚠️ O .bak fica no SERVIDOR do SQL Server, nao na maquina onde o instalador
-  // roda. Com banco remoto, e no disco do outro servidor que o espaco precisa
-  // existir — e e la que o arquivo deve ser procurado depois.
-  //
-  // Falha aqui SAI COM CODIGO 3 (nao 1), para o instalador poder distinguir
-  // "nao consegui a copia de seguranca" de "a atualizacao falhou" e oferecer
-  // seguir sem backup.
-  async function backupAntesDeMigrar(pendentes) {
-    if (!pendentes.length) {
-      console.log("· nenhuma migration pendente — backup dispensado");
-      return;
-    }
-    if (process.env.SG_BACKUP_ANTES === "0") {
-      console.log("· backup desligado por SG_BACKUP_ANTES=0");
-      return;
-    }
-
-    const versao = process.env.SG_VERSAO || "nova";
-    const carimbo = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
-    const arquivo = `${dbName}_antes_de_${versao}_${carimbo}.bak`;
-
-    try {
-      // Diretorio padrao de backup da instancia. `InstanceDefaultBackupPath`
-      // existe do SQL Server 2012 em diante; sem ele, o BACKUP sem caminho
-      // resolveria para o diretorio padrao de qualquer forma.
-      const resultado = await pool
-        .request()
-        .query(`select cast(serverproperty('InstanceDefaultBackupPath') as nvarchar(4000)) as p`);
-      // O SQL Server devolve a pasta COM ou SEM a barra no fim, conforme a
-      // instalacao. Sem a barra, juntar direto dava "...\MSSQL\Backupsgconexos_
-      // antes_de_...bak": um arquivo FORA da pasta de backup, que a limpeza do
-      // backup-rotina.mjs nunca encontra (1.4.33; mesmo cuidado de la).
-      let pasta = resultado.recordset[0].p || "";
-      const sep = pasta.includes("/") ? "/" : "\\";
-      if (pasta && !pasta.endsWith(sep)) pasta += sep;
-      const destino = pasta + arquivo;
-      const alvo = destino.replace(/'/g, "''");
-      const rotulo = `SGConexos antes da versao ${versao}`.replace(/'/g, "''");
-      // CHECKSUM: o SQL Server confere cada pagina ao gravar, e o arquivo pode
-      // ser conferido depois (RESTORE VERIFYONLY ... WITH CHECKSUM).
-      const comando = (comprimir) =>
-        `backup database ${entreColchetes(dbName)} to disk = N'${alvo}' ` +
-        `with init, checksum${comprimir ? ", compression" : ""}, name = N'${rotulo}'`;
-
-      console.log(`· gerando backup: ${destino}`);
-      try {
-        await pool.request().query(comando(true));
-      } catch (erro) {
-        // SQL Server Express nao comprime backup (erro 1844). Ate a 1.4.32 isso
-        // caia em "nao foi possivel gerar o backup" em TODA atualizacao com
-        // mudanca no banco; agora repete sem compressao, como o backup diario.
-        if (!semCompressao(erro)) throw erro;
-        console.log(
-          "· este SQL Server nao comprime backup (edicao Express): repetindo sem compressao",
-        );
-        await pool.request().query(comando(false));
-      }
-      console.log("✓ backup gerado, com CHECKSUM. O arquivo fica no SERVIDOR do SQL Server, em:");
-      console.log(`  ${destino}`);
-      // Para o instalador: e o caminho que ele mostra se a atualizacao falhar.
-      console.log(`BACKUP_ARQUIVO=${destino}`);
-    } catch (erro) {
-      console.error("");
-      console.error("=== NAO FOI POSSIVEL GERAR O BACKUP ===");
-      console.error(
-        `As ${pendentes.length} atualizacao(oes) pendente(s) do banco NAO foram aplicadas.`,
-      );
-      console.error(`Motivo: ${motivoDoErro(erro)}`);
-      console.error("");
-      console.error(
-        `Causas comuns: o login "${process.env.SQLSERVER_USER}" nao tem a permissao ` +
-          `BACKUP DATABASE, ou falta espaco no disco do servidor SQL.`,
-      );
-      await pool.close();
-      process.exit(3);
-    }
-  }
-
-  // 4. Migrations pendentes + controle de versão.
-  await pool.request().batch(`
-    IF OBJECT_ID('dbo.schema_migrations','U') IS NULL
-      CREATE TABLE schema_migrations (
-        nome NVARCHAR(200) NOT NULL CONSTRAINT pk_schema_migrations PRIMARY KEY,
-        aplicado_em DATETIMEOFFSET NOT NULL CONSTRAINT df_schema_migrations_data DEFAULT SYSDATETIMEOFFSET()
-      );`);
-  const aplicadas = new Set(
-    (await pool.request().query(`select nome from schema_migrations`)).recordset.map(
-      (linha) => linha.nome,
-    ),
-  );
-  const migDir = join(dir, "migrations");
-  const arquivos = existsSync(migDir)
-    ? readdirSync(migDir)
-        .filter((arquivo) => arquivo.endsWith(".sql"))
-        .sort()
-    : [];
-  const pendentes = arquivos.filter((arquivo) => !aplicadas.has(arquivo));
-
-  // Banco MAIS NOVO que este pacote (1.4.22): há migration aplicada que este
-  // instalador não conhece. Acontece ao voltar para a versão anterior depois
-  // de uma atualização, ou ao restaurar o backup de um ambiente mais novo. O
-  // sistema pode pedir ao banco algo que mudou de forma; por isso o aviso, e
-  // não uma recusa — voltar à versão anterior é um caminho previsto.
-  const desconhecidas = [...aplicadas].filter((nome) => !arquivos.includes(nome)).sort();
-  if (arquivos.length && desconhecidas.length) {
-    console.log("");
-    console.log("=== AVISO: O BANCO ESTA NUMA VERSAO MAIS NOVA QUE ESTE INSTALADOR ===");
-    console.log(
-      `O banco tem ${desconhecidas.length} atualizacao(oes) que este pacote nao conhece: ` +
-        desconhecidas.join(", "),
-    );
-    console.log("Instale a versao do sistema que corresponde ao banco.");
-    // Fecha o bloco: o instalador mostra na tela o que esta entre o marcador e
-    // o proximo "===" (1.4.33; antes este aviso so ia para o registro).
-    console.log("=== fim ===");
-    console.log("");
-  }
-
-  await backupAntesDeMigrar(pendentes);
-
-  let aplicou = 0;
-  for (const nome of arquivos) {
-    if (aplicadas.has(nome)) continue;
-    const texto = readFileSync(join(migDir, nome), "utf8");
-    const lotes = texto
-      .split(/^\s*GO\s*$/gim)
-      .map((trecho) => trecho.trim())
-      .filter(Boolean);
-    // Cada migration inteira numa TRANSACAO (1.4.22): se um lote falha, nada
-    // dela fica no banco, e a proxima tentativa recomeca do mesmo ponto. Antes,
-    // uma falha no meio deixava a migration aplicada pela metade e sem registro.
-    // A que traz o marcador `-- SEM-TRANSACAO` roda como antes: e para o
-    // comando que o SQL Server nao aceita dentro de transacao (ALTER DATABASE).
-    const tx = /^\s*--\s*SEM-TRANSACAO\b/im.test(texto) ? null : new sql.Transaction(pool);
-    const pedido = () => (tx ? new sql.Request(tx) : pool.request());
-    if (tx) {
-      await tx.begin();
-      await pedido().batch("set xact_abort on");
-    }
-    try {
-      for (const lote of lotes) {
-        const req = pedido();
-        // O PRINT da migration vai para o log da atualização (044 lista os rateios
-        // que não conseguiu converter).
-        req.on("info", (i) => console.log(`  ${i.message}`));
-        await req.batch(lote);
-      }
-      await pedido()
-        .input("nome", nome)
-        .query(`insert into schema_migrations (nome) values (@nome)`);
-      if (tx) {
-        await pedido().batch("set xact_abort off");
-        await tx.commit();
-      }
-    } catch (erro) {
-      if (tx) {
-        try {
-          await tx.rollback();
-        } catch {
-          // Com XACT_ABORT o proprio SQL Server ja desfez a transacao.
-        }
-        console.error(
-          `✗ migration ${nome} falhou e foi desfeita por inteiro: nada dela ficou no banco.`,
-        );
-      } else {
-        console.error(
-          `✗ migration ${nome} falhou (roda fora de transacao: pode ter ficado pela metade).`,
-        );
-      }
-      throw erro;
-    }
-    console.log(`✓ migration ${nome}`);
-    aplicou++;
-  }
-  console.log(aplicou ? `✓ ${aplicou} migration(s) aplicada(s)` : "· nenhuma migration pendente");
-
-  // 5. Cadastros básicos. Idempotente por construção (cada INSERT é guardado
-  //    por `if not exists`), então numa atualização de versão ele repõe o que
-  //    faltar sem tocar no que o cliente já editou pelas telas.
-  const seedConfig = join(dir, "seed-config.sql");
-  if (existsSync(seedConfig)) {
-    const lotes = readFileSync(seedConfig, "utf8")
-      .split(/^\s*GO\s*$/gim)
-      .map((trecho) => trecho.trim())
-      .filter(Boolean);
-    for (const lote of lotes) await pool.request().batch(lote);
-    const contagem = await pool.request().query(`select count(*) as n from funcoes`);
-    console.log(`✓ cadastros básicos aplicados (${contagem.recordset[0].n} funções)`);
-  } else {
-    console.log("· seed-config.sql ausente — cadastros NÃO foram populados");
-  }
+  // 2-5. Schema, backup antes de migrar, migrations e cadastros básicos: ver
+  //      `etapaDasMigracoes`.
+  await etapaDasMigracoes({ pool, dbName, dir });
 
   if (log && !passouParaSimple) descreverLog(dbName, log, "=== AVISO: LOG DE TRANSACOES ===");
 
@@ -1012,15 +1153,21 @@ async function diagnostico(erro) {
   return "";
 }
 
-main().catch(async (erro) => {
-  let dica = "";
-  try {
-    dica = await diagnostico(erro);
-  } catch {
-    /* o diagnóstico é um extra; nunca pode esconder o erro original */
-  }
-  console.error("\n=== A configuração do banco FALHOU ===");
-  if (dica) console.error(dica);
-  console.error(`\nDetalhe técnico: ${erro?.message || erro}`);
-  process.exit(1);
-});
+// O roteiro de teste importa este arquivo só pela `etapaDasMigracoes`
+// (1.4.36) e marca SG_DB_SETUP_IMPORTADO=1 antes. Ao contrário, não se compara
+// `process.argv[1]` com `import.meta.url`: chamado pelo nome curto do Windows
+// (C:\PROGRA~1\...), os dois textos não batem, e o setup terminaria com 0
+// sem ter feito nada.
+if (process.env.SG_DB_SETUP_IMPORTADO !== "1")
+  main().catch(async (erro) => {
+    let dica = "";
+    try {
+      dica = await diagnostico(erro);
+    } catch {
+      /* o diagnóstico é um extra; nunca pode esconder o erro original */
+    }
+    console.error("\n=== A configuração do banco FALHOU ===");
+    if (dica) console.error(dica);
+    console.error(`\nDetalhe técnico: ${erro?.message || erro}`);
+    process.exit(1);
+  });

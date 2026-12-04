@@ -250,16 +250,24 @@ export default {
     void import("./lib/conexos/recalculo-pendente")
       .then((modulo) => modulo.atenderRecalculoPendente())
       .catch((erro) => avisar("recalculo_pendente.falhou", erro));
-    // Conferência ou carga corrigida que um processo anterior deixou "em
-    // andamento" (1.4.1): grava como interrompida, uma vez por processo.
+    // Conferência ou carga corrigida que ficou "em andamento" sem dono vivo
+    // (1.4.1): grava como interrompida. Desde a 1.4.36 roda a cada 5 min no
+    // máximo, e só numa máquina por vez (o prazo da outra pode vencer).
     void import("./lib/conexos/conferencia/recuperacao")
       .then((modulo) => modulo.recuperarInterrompidas())
       .catch((erro) => avisar("conferencia.recuperacao_falhou", erro));
     // Zerar os dados da carga que um processo anterior deixou "executando"
-    // (1.4.7): vira FALHOU, para a importação destravar. Uma vez por processo.
+    // (1.4.7): vira FALHOU, para a importação destravar. Desde a 1.4.36 sem
+    // dono vivo, e no máximo uma vez por minuto (o prazo da outra pode vencer).
     void import("./lib/admin/zerar-carga")
       .then((modulo) => modulo.recuperarZeragem())
       .catch((erro) => avisar("zerar_carga.recuperacao_falhou", erro));
+    // Outro processo vivo com o mesmo SG_NOME_INSTANCIA (1.4.36): avisa no log
+    // e em Administração › Erros. A primeira passada só anota o relógio; depois,
+    // no máximo uma consulta por minuto, até avisar.
+    void import("./lib/instancia-duplicada")
+      .then((modulo) => modulo.conferirNomeDuplicado())
+      .catch((erro) => avisar("instancia.conferencia_falhou", erro));
     // Banco numa versão mais nova que o sistema instalado (1.4.22): avisa no
     // log e em Administração › Erros. Uma vez por processo.
     void import("./db/versao-do-banco")
@@ -275,6 +283,12 @@ export default {
     void import("./lib/conexos/import-recuperacao")
       .then((modulo) => modulo.varrerCargasPresas())
       .catch((erro) => avisar("importacao.recuperacao_falhou", erro));
+    // Ponte dos avisos entre as máquinas (1.4.36): lê a tabela `eventos` a
+    // cada 2 s e entrega aos conectados daqui o que a outra máquina publicou.
+    // Uma vez por processo (as chamadas seguintes não fazem nada).
+    void import("./lib/eventos/ponte-banco")
+      .then((modulo) => modulo.iniciarPonte())
+      .catch((erro) => avisar("eventos.ponte_nao_iniciou", erro));
     try {
       const origemRecusada = await recusaDeOrigem(request);
       if (origemRecusada) return origemRecusada;

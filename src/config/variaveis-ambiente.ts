@@ -416,6 +416,58 @@ export const VARIAVEIS: VariavelAmbiente[] = [
     grupo: "ajuste",
     desdeVersao: "1.0.0",
   },
+  {
+    nome: "SG_NOME_INSTANCIA",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "SRVAPP01",
+    comentada: true,
+    descricao: "Nome desta máquina nas tarefas e nos erros (padrão: o nome do Windows).",
+    detalhe: [
+      "Só faz diferença com dois servidores no mesmo banco (1.4.36): cada tarefa",
+      "longa grava qual máquina a executa. Deixe ausente, a não ser que as duas",
+      "máquinas tenham o mesmo nome. Letras, números, ponto e hífen; o resto vira hífen.",
+      "Dois serviços na MESMA máquina no mesmo banco: um nome diferente em cada .env,",
+      "senão um toma e desfaz o trabalho do outro (o log avisa instancia.nome_duplicado).",
+    ],
+    destinos: ["modelo-manual"],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
+  {
+    nome: "SG_PROXIES_CONFIAVEIS",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "10.1.0.5, 10.1.0.6/32",
+    comentada: true,
+    descricao: "IPs ou CIDRs do balanceador em que se confia o X-Forwarded-For (padrão: só local).",
+    detalhe: [
+      "Com dois servidores atrás de um balanceador (1.4.36), toda conexão chega com o",
+      "IP DELE; sem esta lista, o limite de 20 senhas erradas por endereço contaria",
+      "todo mundo como um só. No PRD informe o IP do NetScaler, haja ou não nginx/IIS",
+      "local na frente do sistema. Separe por vírgula. Entradas inválidas são ignoradas.",
+    ],
+    destinos: ["modelo-manual"],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
+  {
+    nome: "SG_PRAZO_DONO_MS",
+    obrigatoria: false,
+    padrao: null,
+    exemplo: "2100000",
+    comentada: true,
+    descricao:
+      "Só para os roteiros de teste: prazo, em ms, da posse de uma tarefa (padrão 35 min).",
+    detalhe: [
+      "NÃO use em produção. O prazo é maior que a espera pelo banco (30 min) de",
+      "propósito: menor que ela, a outra máquina tomaria por abandonada uma",
+      "tarefa que ainda vai voltar a gravar.",
+    ],
+    destinos: [],
+    grupo: "ajuste",
+    desdeVersao: "1.4.36",
+  },
 ];
 
 /** Nomes das que o serviço exige para subir. */

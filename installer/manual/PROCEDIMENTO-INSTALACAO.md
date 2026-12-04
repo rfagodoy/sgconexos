@@ -567,8 +567,19 @@ dado de negócio — pode ser reinstalada a qualquer momento.
 
   ```powershell
   schtasks /Create /F /TN "SGConexos\Backup diario" /SC DAILY /ST 02:00 /RU SYSTEM /RL HIGHEST `
-    /TR "\"C:\SGConexos\node.exe\" \"C:\SGConexos\backup-rotina.mjs\""
+    /TR "\"C:\SGConexos\node.exe\" \"C:\SGConexos\backup-rotina.mjs\" --agendado"
   schtasks /Run /TN "SGConexos\Backup diario"    # roda uma vez agora, para conferir
+  ```
+
+  O argumento `--agendado` (1.4.36) faz a tarefa conferir no banco se o
+  backup do dia já foi feito: com dois servidores no mesmo banco, a tarefa
+  existe nos dois e só um faz o backup de cada dia. Por isso o
+  `schtasks /Run` só faz backup se ainda não houver um naquele dia. Para um
+  backup extra (antes de uma importação grande, por exemplo), rode à mão,
+  **sem** o argumento, que sempre faz o backup:
+
+  ```powershell
+  & "C:\SGConexos\node.exe" "C:\SGConexos\backup-rotina.mjs"
   ```
 
   A tarefa roda como **SYSTEM**, diferente do serviço (Serviço Local), de

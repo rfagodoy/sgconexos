@@ -37,6 +37,8 @@ async function limpar() {
   ).catch(() => {});
   await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
   await execute(`delete from user_preferences where user_id = @p0`, [LOGIN]).catch(() => {});
+  // Desde a 1.4.36 as exportações (e os arquivos) ficam no banco.
+  await execute(`delete from exportacoes where login = @p0`, [LOGIN]).catch(() => {});
 }
 
 const [{ total }] = await query<{ total: number }>(`select count(*) as total from conexos`);

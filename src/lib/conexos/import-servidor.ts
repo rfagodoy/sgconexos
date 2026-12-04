@@ -20,6 +20,8 @@ import { verificarAntesDeAplicar } from "./import-preflight";
 import { sqlParticipantePJ } from "./import-xlsx";
 import { ETAPAS_APLICACAO } from "./etapas-importacao";
 import { aplicacoesEmCurso } from "./aplicacoes-em-curso";
+import { instancia, nomeInstancia } from "@/lib/instancia";
+import { iniciarPulso, sqlDonoVivo, sqlTomarPosse, type Posse } from "@/lib/trava-com-dono";
 import { avisar } from "@/lib/aviso";
 import type {
   AndamentoAplicacao,
@@ -112,23 +114,27 @@ export async function lerTrava(login?: string): Promise<EstadoImportacao> {
 }
 
 /**
- * As cargas que ESTE processo está aplicando agora (1.4.2).
+ * Quem está aplicando cada carga (1.4.2; dono no banco desde a 1.4.36).
  *
  * O status APLICANDO só sai pelo fim de `executarAplicacao` — se o processo
  * morre no meio (serviço reiniciado, máquina desligada) ou se nem o `catch`
  * consegue gravar (log de transações cheio, 26/10/2026), a carga fica
  * APLICANDO para sempre: o Desfazer recusa, e o "Liberar" da Administração só
- * solta a trava. O servidor é UM processo (start-server.mjs), então uma carga
- * APLICANDO que não está em `aplicacoesEmCurso` não está rodando em lugar
- * nenhum. O registro mora em `./aplicacoes-em-curso` (1.4.5): aqui ele era
- * duplicado pelo build.
+ * solta a trava. Até a 1.4.35 o servidor era UM processo, e a carga APLICANDO
+ * que não estava em `aplicacoesEmCurso` era tida como órfã.
+ *
+ * Com duas máquinas no mesmo banco (1.4.36), a carga que B não tem na memória
+ * pode ser a que A está aplicando agora. Quem aplica passou a ficar no banco:
+ * `dono` e `vivo_ate` (ver `trava-com-dono.ts`), renovados a cada minuto. O
+ * `Set` continua só como atalho local: "é minha, nem pergunto ao banco".
  */
 
 /**
  * Trava atômica PRONTA → APLICANDO, com a carga já registrada como deste
- * processo (1.4.4). O registro vem ANTES do UPDATE de propósito: na 1.4.3 ele
- * vinha depois da Auditoria e da cópia da planilha, e uma requisição qualquer
- * nesses segundos fazia a varredura (`import-recuperacao`) ver APLICANDO sem
+ * processo (1.4.4) e, na mesma instrução, com a posse no banco (1.4.36). O
+ * registro vem ANTES do UPDATE de propósito: na 1.4.3 ele vinha depois da
+ * Auditoria e da cópia da planilha, e uma requisição qualquer nesses segundos
+ * fazia a varredura (`import-recuperacao`) ver APLICANDO sem
  * processo, marcar ERRO_APLICACAO e desfazer a carga antes de ela começar.
  *
  * Só toma se nenhuma OUTRA carga estiver viva e os dados não estiverem sendo
@@ -138,17 +144,23 @@ export async function lerTrava(login?: string): Promise<EstadoImportacao> {
  * Importar — duas aplicações ao mesmo tempo, com cadastros duplicados e a
  * numeração de uma recuando para dentro da faixa da outra.
  *
- * `false` = a carga não estava PRONTA, ou outra carga tomou o sistema (ou já é
+ * `null` = a carga não estava PRONTA, ou outra carga tomou o sistema (ou já é
  * deste processo); nada mudou.
- * Quem recebe `true` chama `soltarAplicacao` quando a aplicação terminar.
+ *
+ * Quem recebe a posse a entrega a `executarAplicacao` (que a solta no fim) e
+ * chama `soltarAplicacao` quando a aplicação terminar. A trava continua sem
+ * fim (1.4.36 não mexe nela): é a POSSE que diz se alguém ainda aplica, e o
+ * pulso a renova enquanto a aplicação roda.
  */
-export async function tomarAplicacao(importId: string): Promise<boolean> {
-  if (aplicacoesEmCurso.has(importId)) return false;
+export async function tomarAplicacao(importId: string): Promise<Posse | null> {
+  if (aplicacoesEmCurso.has(importId)) return null;
   aplicacoesEmCurso.add(importId);
   try {
+    // Lido ANTES do update: a desistência local conta daqui (ver `iniciarPulso`).
+    const tomadaEm = Date.now();
     const alteradas = await execute(
       `update conexos_import
-          set status = 'APLICANDO', trava_ate = @p1
+          set status = 'APLICANDO', trava_ate = @p1, ${sqlTomarPosse("@p2")}
         where id = @p0 and status = 'PRONTA'
           and not exists (
               select 1 from conexos_import with (updlock, holdlock)
@@ -156,10 +168,13 @@ export async function tomarAplicacao(importId: string): Promise<boolean> {
           and not exists (
               select 1 from tarefas_avulsas with (updlock, holdlock)
                where status = N'EXECUTANDO')`,
-      [importId, TRAVA_SEM_FIM],
+      [importId, TRAVA_SEM_FIM, instancia()],
     );
-    if (alteradas === 0) aplicacoesEmCurso.delete(importId);
-    return alteradas > 0;
+    if (alteradas === 0) {
+      aplicacoesEmCurso.delete(importId);
+      return null;
+    }
+    return iniciarPulso("conexos_import", "id", importId, tomadaEm);
   } catch (erro) {
     aplicacoesEmCurso.delete(importId);
     throw erro;
@@ -175,6 +190,12 @@ export function soltarAplicacao(importId: string): void {
  * Se a carga está APLICANDO mas nenhum processo a está aplicando, marca-a como
  * interrompida (ERRO_APLICACAO) — exatamente o que o `catch` de
  * `executarAplicacao` teria feito — e devolve o status atual.
+ *
+ * "Nenhum processo" é decidido pelo BANCO desde a 1.4.36: a carga não tem dono
+ * vivo (`sqlDonoVivo`). Até a 1.4.35 bastava não estar no `Set` deste
+ * processo, e com duas máquinas B marcava (e desfazia) a carga que A ainda
+ * aplicava. Linha sem dono (anterior à 1.4.36, ou já solta por quem a
+ * aplicava) conta como sem dono vivo.
  *
  * A trava continua sem fim: dado parcial segue protegido até o Desfazer e a
  * liberação do administrador, como em qualquer ERRO_APLICACAO.
@@ -197,12 +218,18 @@ export async function reconhecerInterrompida(importId: string, status: string): 
             -- qualquer carga interrompida; a que o administrador liberou
             -- (nula) continua liberada.
             trava_ate = case when trava_ate is not null and trava_ate <= sysdatetimeoffset()
-                             then @p2 else trava_ate end
+                             then @p2 else trava_ate end,
+            -- (1.4.36) A posse do processo morto sai junto: quem desfizer a
+            -- carga toma a posse de novo, sem esbarrar num prazo que ainda
+            -- não venceu (o dono desta máquina com outro pid, por exemplo).
+            dono = null, vivo_ate = null
       where id = @p0 and status = 'APLICANDO'
         and (trava_ate is null
              or trava_ate <= sysdatetimeoffset()
-             or trava_ate > dateadd(year, 1, sysdatetimeoffset()))`,
-    [importId, msg, TRAVA_SEM_FIM],
+             or trava_ate > dateadd(year, 1, sysdatetimeoffset()))
+        -- (1.4.36) E ninguém, em máquina nenhuma, segura a posse.
+        and not ${sqlDonoVivo("@p3", "@p4")}`,
+    [importId, msg, TRAVA_SEM_FIM, instancia(), nomeInstancia()],
   );
   if (alteradas === 0) {
     const atual = await queryOne<{ status: string }>(
@@ -607,16 +634,27 @@ export async function gravarAndamento(importId: string, andamento: AndamentoApli
  * produtos, contratos e lookups que uma linha de atualização pode citar. Cada
  * campo alterado deixa rastro em `conexos_import_alteracoes`, que é o que
  * permite reverter depois.
+ *
+ * `posse` é a que `tomarAplicacao` devolveu (1.4.36). Se ela se perde no meio
+ * (o banco ficou fora mais que o prazo e outra máquina pode ter assumido, ou
+ * outro processo tomou a carga), a aplicação para no próximo ponto de
+ * checagem — entre uma etapa e outra e entre os lotes — e termina SEM gravar
+ * status nenhum: a carga já não é dela, e quem a tem decide. A posse é solta
+ * no fim, aconteça o que acontecer.
  */
 export async function executarAplicacao(
   importId: string,
   auditId: string,
   cab: { arquivo_nome: string | null; leitura_ms: number | null },
   tAplicacao: number,
+  posse: Posse,
 ): Promise<void> {
   const planilha = cab.arquivo_nome ? ` — planilha "${cab.arquivo_nome}"` : "";
+  const eu = instancia();
   let fase = "Preparando";
   const etapa = async (andamento: AndamentoAplicacao) => {
+    // Toda etapa e todo lote passam por aqui: é o ponto de parar (1.4.36).
+    posse.sinal.throwIfAborted();
     fase = andamento.fase;
     await gravarAndamento(importId, andamento);
   };
@@ -675,6 +713,12 @@ export async function executarAplicacao(
     // de atualizações passava sem deixar rastro na auditoria. Carga que não
     // aplicou nada não deixa linha (a criada no início sai).
     const aplicou = conexos.criados > 0 || atualizacao.linhas > 0;
+    // (1.4.36) A Auditoria só é escrita com a carga ainda desta aplicação: se
+    // a posse se perdeu depois da última checagem, quem a tomou já pode ter
+    // gravado ali que ela foi INTERROMPIDA, e o texto de sucesso apagaria isso.
+    const aindaMinha = (pId: string, pEu: string) =>
+      `exists (select 1 from conexos_import
+                where id = ${pId} and status = 'APLICANDO' and dono = ${pEu})`;
     if (aplicou) {
       const cc = atualizacao.cadastrosCompartilhados;
       const partes: string[] = [];
@@ -699,7 +743,7 @@ export async function executarAplicacao(
       await execute(
         `update conexos_audit
             set quantidade = @p1, detalhes = @p2, tipo = @p3, erros = @p4, duracao_ms = @p5
-          where id = @p0`,
+          where id = @p0 and ${aindaMinha("@p6", "@p7")}`,
         [
           auditId,
           // Conexos AFETADOS (criados + atualizados) — senão uma carga só de
@@ -712,10 +756,16 @@ export async function executarAplicacao(
           // diálogo) fica de fora: incluí-lo faria o número medir a hesitação
           // do usuário, não o sistema. Ver migration 007.
           (cab.leitura_ms ?? 0) + (Date.now() - tAplicacao),
+          importId,
+          eu,
         ],
       );
     } else {
-      await execute(`delete from conexos_audit where id = @p0`, [auditId]);
+      await execute(`delete from conexos_audit where id = @p0 and ${aindaMinha("@p1", "@p2")}`, [
+        auditId,
+        importId,
+        eu,
+      ]);
     }
 
     const resultado: ResultadoAplicacao = {
@@ -738,12 +788,25 @@ export async function executarAplicacao(
 
     // Terminou bem: solta a trava e avisa as telas, que reabilitam o botao
     // na hora, sem ninguem precisar de F5.
-    await execute(
+    //
+    // Só se a carga ainda é desta aplicação (1.4.36): se a posse se perdeu
+    // depois da última checagem, outra máquina pode já tê-la marcado como
+    // interrompida e estar desfazendo — APLICADA por cima disso mentiria.
+    const concluiu = await execute(
       `update conexos_import
           set status = 'APLICADA', trava_ate = null, andamento = null, resultado = @p1
-        where id = @p0`,
-      [importId, JSON.stringify(resultado)],
+        where id = @p0 and status = 'APLICANDO' and dono = @p2`,
+      [importId, JSON.stringify(resultado), eu],
     );
+    if (!concluiu) {
+      registrar("aviso", "importacao.aplicacao_sem_posse", { importId, fase });
+      return;
+    }
+    // APLICADA: a posse sai já (1.4.36), e não só no `finally`. A limpeza do
+    // staging abaixo leva segundos numa carga grande, e com a posse na mão o
+    // Desfazer clicado logo depois era recusado como "já está sendo desfeita".
+    // A limpeza não precisa dela: só apaga linhas de trabalho desta carga.
+    await posse.soltar();
     await avisarImportacaoMudou();
 
     // O staging (a planilha inteira, em JSON) não serve mais: o Desfazer usa
@@ -761,6 +824,13 @@ export async function executarAplicacao(
       registrar("aviso", "importacao.staging_nao_limpo", { importId, mensagem: String(erro) });
     }
   } catch (erro) {
+    // Perdeu a posse (1.4.36): parou de propósito. Não grava status nem
+    // desfaz — a carga é de quem a tomou, e esse é quem decide o que fazer
+    // com ela.
+    if (posse.sinal.aborted) {
+      registrar("aviso", "importacao.aplicacao_parada_sem_posse", { importId, fase });
+      return;
+    }
     // A aplicação NÃO é atômica (fases commitam em separado). Uma queda no
     // meio deixa dado parcial; marcamos 'ERRO_APLICACAO' para barrar a
     // reaplicação cega e sinalizar à tela que o caminho de recuperação é o
@@ -768,22 +838,41 @@ export async function executarAplicacao(
     // Vai para Administração › Erros: é a falha que deixa dado PARCIAL.
     await registrarErro("Importação › aplicar", erro, { contexto: { importId, fase } });
     const msg = mensagemDoErro(erro).slice(0, 500);
+    let marcou = false;
     try {
-      await execute(
-        `update conexos_import set status = 'ERRO_APLICACAO', mensagem = @p1 where id = @p0`,
-        [importId, `Fase "${fase}": ${msg}`],
-      );
-      await execute(`update conexos_audit set detalhes = @p1 where id = @p0`, [
-        auditId,
-        `Importação INTERROMPIDA na fase "${fase}": ${msg} ${DESFAZ_SOZINHO}` + planilha,
-      ]);
-      await avisarImportacaoMudou();
+      // Só com a posse na mão (1.4.36), e soltando-a na mesma instrução: o
+      // desfazer automático, daqui ou da outra máquina, toma a carga em
+      // seguida sem esperar prazo nenhum.
+      marcou =
+        (await execute(
+          `update conexos_import
+              set status = 'ERRO_APLICACAO', mensagem = @p1, dono = null, vivo_ate = null
+            where id = @p0 and dono = @p2`,
+          [importId, `Fase "${fase}": ${msg}`, eu],
+        )) > 0;
+      if (marcou) {
+        await execute(`update conexos_audit set detalhes = @p1 where id = @p0`, [
+          auditId,
+          `Importação INTERROMPIDA na fase "${fase}": ${msg} ${DESFAZ_SOZINHO}` + planilha,
+        ]);
+        await avisarImportacaoMudou();
+      }
     } catch (e2) {
       await registrarErro("Importação › registrar a falha", e2, { contexto: { importId } });
     }
+    // Não marcou: ou a carga já não é desta aplicação (outro processo a
+    // tomou), e quem desfaz não é ela; ou o banco não
+    // respondeu, e o desfazer não acharia a carga ERRO_APLICACAO de qualquer
+    // jeito. Nos dois casos a posse sai no `finally`, e a varredura reconhece
+    // a carga interrompida e a desfaz.
+    if (!marcou) return;
     // Desfaz o que entrou pela metade e solta a trava (1.4.3). Se não der agora,
-    // a varredura do servidor tenta de novo.
+    // a varredura do servidor tenta de novo. A posse sai antes: o desfazer a
+    // toma por conta própria.
+    await posse.soltar();
     const { desfazerCargaInterrompida } = await import("./import-recuperacao");
     await desfazerCargaInterrompida(importId);
+  } finally {
+    await posse.soltar();
   }
 }

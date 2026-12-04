@@ -26,11 +26,18 @@
  * meio, o próximo marca FALHOU (`recuperarZeragem`) e o botão volta — apagar
  * de novo continua de onde parou.
  */
-import { randomUUID } from "node:crypto";
 import { execute, getPool, query, queryOne, withTransaction } from "@/db/client";
 import type { CadastroHistorico } from "@/lib/historico/cadastros";
 import type { Fotografia } from "@/lib/historico/diferencas";
 import { avisar, informar } from "@/lib/aviso";
+import { instancia, nomeInstancia } from "@/lib/instancia";
+import {
+  iniciarPulso,
+  prazoMs,
+  sqlDonoVivo,
+  sqlTomarPosse,
+  type Posse,
+} from "@/lib/trava-com-dono";
 
 export const CHAVE_ZERAR_CARGA = "zerar-dados-da-carga";
 
@@ -54,8 +61,20 @@ export const TABELAS_DA_CARGA = [
 
 const LOTE = 20_000;
 
-/** Identifica este processo do servidor nas tarefas que ele executa. */
-const PROCESSO = randomUUID();
+/**
+ * Identifica este processo do servidor nas tarefas que ele executa (1.4.36:
+ * `instancia()`, o mesmo valor de `dono`). A coluna `processo` (40 caracteres)
+ * continua sendo gravada, cortada, por compatibilidade de leitura; quem
+ * decide é `dono`.
+ */
+const PROCESSO = instancia();
+
+/** O erro de quem parou porque a posse da zeragem não é mais deste servidor (1.4.36). */
+function semPosse(): Error {
+  const erro = new Error("A zeragem não é mais deste servidor.");
+  erro.name = "AbortError";
+  return erro;
+}
 
 const TRAVA_VIVA = `trava_ate is not null and trava_ate > sysdatetimeoffset()`;
 
@@ -148,18 +167,21 @@ export async function iniciarZeragem(usuario: {
   login: string;
   nome: string;
 }): Promise<void> {
+  // Lido ANTES da tomada: a desistência da dona conta a partir daqui (1.4.36).
+  const tomadaEm = Date.now();
   const tomou = await execute(
     `merge tarefas_avulsas with (holdlock) as t
      using (select @p0 as chave) as s on t.chave = s.chave
      when matched and t.status = N'FALHOU'
           and not exists (select 1 from conexos_import with (updlock, holdlock) where ${TRAVA_VIVA})
-       then update set status = N'EXECUTANDO', processo = @p1, usuario = @p2, usuario_nome = @p3,
+       then update set status = N'EXECUTANDO', processo = left(@p1, 40), usuario = @p2, usuario_nome = @p3,
                        iniciada_em = sysdatetimeoffset(), concluida_em = null, erro = null,
-                       arquivo_backup = null, resultado = null
+                       arquivo_backup = null, resultado = null, ${sqlTomarPosse("@p1")}
      when not matched
           and not exists (select 1 from conexos_import with (updlock, holdlock) where ${TRAVA_VIVA})
-       then insert (chave, status, processo, usuario, usuario_nome)
-            values (@p0, N'EXECUTANDO', @p1, @p2, @p3);`,
+       then insert (chave, status, processo, usuario, usuario_nome, dono, vivo_ate)
+            values (@p0, N'EXECUTANDO', left(@p1, 40), @p2, @p3, @p1,
+                    dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset()));`,
     [CHAVE_ZERAR_CARGA, PROCESSO, usuario.login, usuario.nome],
   );
   if (tomou === 0) {
@@ -171,16 +193,25 @@ export async function iniciarZeragem(usuario: {
       "Há uma importação em andamento. Espere ela terminar (ou libere a trava acima) e tente de novo.",
     );
   }
-  void executar(usuario).catch(() => {
-    // `executar` já registra a falha na tarefa e em Administração › Erros.
-  });
+  // A posse (dono + pulso) vale enquanto a zeragem roda (1.4.36): a outra
+  // máquina só a marca FALHOU se o prazo vencer, e esta nunca grava depois de
+  // perdê-la.
+  const posse = iniciarPulso("tarefas_avulsas", "chave", CHAVE_ZERAR_CARGA, tomadaEm);
+  void executar(usuario, posse)
+    .catch(() => {
+      // `executar` já registra a falha na tarefa e em Administração › Erros.
+    })
+    .finally(() => posse.soltar());
 }
 
+/** Só grava se a zeragem ainda é deste processo; sem posse, aborta sem registrar erro. */
 async function anotar(resultado: Resultado, extra: { backup?: string } = {}): Promise<void> {
-  await execute(
-    `update tarefas_avulsas set resultado = @p1, arquivo_backup = coalesce(@p2, arquivo_backup) where chave = @p0`,
-    [CHAVE_ZERAR_CARGA, JSON.stringify(resultado), extra.backup ?? null],
+  const gravou = await execute(
+    `update tarefas_avulsas set resultado = @p1, arquivo_backup = coalesce(@p2, arquivo_backup)
+      where chave = @p0 and dono = @p3`,
+    [CHAVE_ZERAR_CARGA, JSON.stringify(resultado), extra.backup ?? null, PROCESSO],
   );
+  if (!gravou) throw semPosse();
 }
 
 /**
@@ -216,17 +247,21 @@ async function fotografiasAntesDeZerar(): Promise<Map<string, Fotografia>> {
   return fotos;
 }
 
-async function executar(usuario: {
-  userId?: string | null;
-  login: string;
-  nome: string;
-}): Promise<void> {
+async function executar(
+  usuario: {
+    userId?: string | null;
+    login: string;
+    nome: string;
+  },
+  posse: Posse,
+): Promise<void> {
   const login = usuario.login;
   const autor = { userId: usuario.userId ?? null, login: usuario.login, nome: usuario.nome };
   const resultado: Resultado = { etapa: "Fazendo o backup do banco", apagadas: {} };
   try {
     await anotar(resultado);
     const backup = await fazerBackup();
+    if (posse.sinal.aborted) throw semPosse();
     resultado.etapa = "Apagando";
     await anotar(resultado, { backup });
 
@@ -239,6 +274,8 @@ async function executar(usuario: {
       const cadastro = CADASTRO_DA_TABELA[tabela];
       let total = 0;
       for (;;) {
+        // Perdeu a posse: para antes do próximo lote (1.4.36).
+        if (posse.sinal.aborted) throw semPosse();
         // Lotes + CHECKPOINT: no modelo SIMPLE o log é reaproveitado entre um
         // lote e outro, em vez de crescer com 167 mil conexos de uma vez.
         let apagadas: number;
@@ -273,24 +310,35 @@ async function executar(usuario: {
     }
     // A carga também alinha a sequence pelo maior ID (sequencia-ids.ts); com a
     // base vazia, recomeçar do 1 deixa o painel de Numeração coerente já agora.
+    if (posse.sinal.aborted) throw semPosse();
     await execute(`alter sequence conexos_id_seq restart with 1`);
 
     resultado.etapa = undefined;
-    await execute(
+    // `dono = @p2`: quem perdeu a posse nunca marca a tarefa concluída.
+    const concluiu = await execute(
       `update tarefas_avulsas
           set status = N'CONCLUIDA', concluida_em = sysdatetimeoffset(), resultado = @p1
-        where chave = @p0`,
-      [CHAVE_ZERAR_CARGA, JSON.stringify(resultado)],
+        where chave = @p0 and dono = @p2`,
+      [CHAVE_ZERAR_CARGA, JSON.stringify(resultado), PROCESSO],
     );
+    if (!concluiu) throw semPosse();
     informar("zerar_carga.concluida", { apagadas: resultado.apagadas });
   } catch (erro) {
+    // Sem a posse (1.4.36): quem tomou a tarefa a termina ou a marca FALHOU.
+    // Não é defeito desta máquina: nada é gravado nem vai para Administração › Erros.
+    if (posse.perdida() || (erro instanceof Error && erro.name === "AbortError")) {
+      avisar("zerar_carga.sem_posse", erro);
+      return;
+    }
     const msg = erro instanceof Error ? erro.message : String(erro);
     await execute(
-      `update tarefas_avulsas set status = N'FALHOU', erro = @p1, resultado = @p2 where chave = @p0`,
+      `update tarefas_avulsas set status = N'FALHOU', erro = @p1, resultado = @p2
+        where chave = @p0 and dono = @p3`,
       [
         CHAVE_ZERAR_CARGA,
         `${resultado.etapa ?? ""}: ${msg}`.slice(0, 2000),
         JSON.stringify(resultado),
+        PROCESSO,
       ],
     ).catch(() => {});
     const { registrarErro } = await import("@/lib/log");
@@ -346,23 +394,32 @@ async function fazerBackup(): Promise<string> {
   return destino;
 }
 
-let recuperado = false;
+/** De quanto em quanto tempo, no máximo, um processo confere a zeragem. */
+const INTERVALO_RECUPERACAO_MS = 60_000;
+let ultimaRecuperacao = 0;
 
 /**
- * Uma zeragem EXECUTANDO de outro processo morreu com ele: vira FALHOU, para a
- * importação destravar e o botão voltar. Uma vez por processo; nunca lança.
+ * Uma zeragem EXECUTANDO sem dono vivo morreu com ele: vira FALHOU, para a
+ * importação destravar e o botão voltar. Com duas máquinas (1.4.36) a decisão é
+ * pelo `dono` do banco, e não pela memória deste processo: a zeragem viva da
+ * outra máquina não é tocada, e a de uma máquina que morreu é marcada só
+ * depois que o prazo vence (o da MESMA máquina com outro processo, na hora).
+ * Como o prazo pode vencer a qualquer hora, roda de novo a cada minuto, e não
+ * só uma vez por processo. A condição está no próprio `update`, atômica.
+ * Nunca lança.
  */
 export async function recuperarZeragem(): Promise<void> {
-  if (recuperado) return;
-  recuperado = true;
+  const agora = Date.now();
+  if (ultimaRecuperacao && agora - ultimaRecuperacao < INTERVALO_RECUPERACAO_MS) return;
+  ultimaRecuperacao = agora;
   try {
     await execute(
       `if object_id('dbo.tarefas_avulsas', 'U') is not null
          update tarefas_avulsas
-            set status = N'FALHOU',
+            set status = N'FALHOU', dono = null, vivo_ate = null,
                 erro = N'O servidor foi reiniciado no meio. Zere de novo para continuar de onde parou.'
-          where status = N'EXECUTANDO' and (processo is null or processo <> @p0)`,
-      [PROCESSO],
+          where status = N'EXECUTANDO' and not ${sqlDonoVivo("@p0", "@p1")}`,
+      [instancia(), nomeInstancia()],
     );
   } catch (erro) {
     avisar("zerar_carga.recuperacao_falhou", erro);

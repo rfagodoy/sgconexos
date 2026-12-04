@@ -180,6 +180,7 @@ export function ErrosTab() {
                   <th className="px-2 py-2 font-medium">Última vez</th>
                   <th className="px-2 py-2 text-right font-medium">Vezes</th>
                   <th className="px-2 py-2 font-medium">Usuário</th>
+                  <th className="px-2 py-2 font-medium">Servidor</th>
                   <th className="px-2 py-2 font-medium">Onde</th>
                   <th className="px-2 py-2 font-medium">Mensagem</th>
                 </tr>
@@ -226,6 +227,12 @@ export function ErrosTab() {
                             <span className="text-muted-foreground"> +{grupo.usuarios - 1}</span>
                           )}
                         </td>
+                        <td className="whitespace-nowrap px-2 py-0.5">
+                          {grupo.servidor ?? "—"}
+                          {grupo.servidores > 1 && (
+                            <span className="text-muted-foreground"> +{grupo.servidores - 1}</span>
+                          )}
+                        </td>
                         <td
                           className="max-w-[16rem] truncate px-2 py-0.5 font-mono text-[11px]"
                           title={grupo.origem}
@@ -239,7 +246,7 @@ export function ErrosTab() {
                       {abrir && (
                         <tr className="border-t bg-muted/20">
                           <td />
-                          <td colSpan={6} className="px-3 py-2">
+                          <td colSpan={7} className="px-3 py-2">
                             <DetalheGrupo grupo={grupo} dias={dias} />
                           </td>
                         </tr>
@@ -301,6 +308,7 @@ function DetalheGrupo({ grupo, dias }: { grupo: GrupoErros; dias: number }) {
                 >
                   {fmt(ocorrencia.quando)}
                   {grupo.usuarios > 1 && ocorrencia.usuario && ` · ${ocorrencia.usuario}`}
+                  {grupo.servidores > 1 && ocorrencia.servidor && ` · ${ocorrencia.servidor}`}
                 </span>
               ))}
             </div>

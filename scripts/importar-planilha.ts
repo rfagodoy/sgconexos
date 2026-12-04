@@ -12,7 +12,15 @@
  * Processa INCLUSÕES e ATUALIZAÇÕES (linhas com ID de conexo preenchido). As
  * atualizações são revertidas pelo rastro em `conexos_import_alteracoes`, que
  * guarda o valor anterior de cada campo.
+ *
+ * DOIS SERVIDORES (1.4.36): NÃO use com as duas máquinas no ar. Este comando
+ * renova a posse da carga, mas só CONFERE se ainda é dele entre uma etapa e
+ * outra (não para no meio de uma, como o serviço): se um servidor a tomar no
+ * meio de uma etapa (prazo vencido com o banco lento, por exemplo), os dois
+ * gravam ao mesmo tempo. Pare o serviço na outra máquina antes
+ * (`net stop SGConexos`) — ver docs/instalacao-producao.md, Anexo F.4.
  */
+import { hostname } from "node:os";
 import { execute, query, getPool } from "../src/db/client";
 import { lerPlanilhaParaStaging } from "../src/lib/conexos/import-streaming";
 import { aplicarPessoas, aplicarLookups } from "../src/lib/conexos/import-apply";
@@ -169,12 +177,23 @@ if (pf.bloqueios.length) {
 // roteiro ainda gravando. Com o prazo curto vivo, o servidor sabe que outro
 // processo esta aplicando; se o roteiro morrer, o prazo vence e ai sim a
 // varredura desfaz o que entrou.
+//
+// 1.4.36: o roteiro grava também o DONO (`script:<máquina>:<pid>`) e o prazo
+// da posse, igual ao da trava, como os servidores fazem. O pulso só renova se
+// o dono ainda é ele: se outro processo tomou a carga (o prazo venceu com o
+// roteiro parado, por exemplo), o pulso não a pega de volta, e o roteiro para na próxima etapa sem marcar a
+// carga como APLICADA. O "script:" na frente nunca casa com o nome de um
+// servidor, então nenhum deles toma a carga por "processo antigo desta
+// máquina".
+const DONO = `script:${hostname()}:${process.pid}`.slice(0, 80);
 const SQL_PULSO = `update conexos_import
-    set trava_ate = dateadd(minute, 10, sysdatetimeoffset())
-  where id = @p0 and status = 'APLICANDO'`;
+    set trava_ate = dateadd(minute, 10, sysdatetimeoffset()),
+        vivo_ate = dateadd(minute, 10, sysdatetimeoffset())
+  where id = @p0 and status = 'APLICANDO' and dono = @p1`;
 const tomouParaAplicar = await execute(
   `update conexos_import
-      set status='APLICANDO', trava_ate = dateadd(minute, 10, sysdatetimeoffset())
+      set status='APLICANDO', trava_ate = dateadd(minute, 10, sysdatetimeoffset()),
+          dono = @p1, vivo_ate = dateadd(minute, 10, sysdatetimeoffset())
     where id=@p0
       and not exists (
           select 1 from conexos_import with (updlock, holdlock)
@@ -183,7 +202,7 @@ const tomouParaAplicar = await execute(
       and not exists (
           select 1 from tarefas_avulsas with (updlock, holdlock)
            where status = N'EXECUTANDO')`,
-  [importId],
+  [importId, DONO],
 );
 if (tomouParaAplicar === 0) {
   console.error(
@@ -196,8 +215,27 @@ if (tomouParaAplicar === 0) {
   );
   process.exit(1);
 }
-const pulso = setInterval(() => void execute(SQL_PULSO, [importId]).catch(() => {}), 60_000);
+// Pulso que não renova nada (0 linhas) = a carga deixou de ser deste roteiro.
+let perdeuACarga = false;
+const pulso = setInterval(
+  () =>
+    void execute(SQL_PULSO, [importId, DONO])
+      .then((linhas) => {
+        if (linhas === 0) perdeuACarga = true;
+      })
+      .catch(() => {}),
+  60_000,
+);
 pulso.unref();
+/** Entre uma etapa e outra: perdida a carga, para sem gravar mais nada. */
+const conferirPosse = () => {
+  if (!perdeuACarga) return;
+  console.error(
+    "\nERRO: a carga deixou de ser deste roteiro (o prazo venceu e outro " +
+      "processo a tomou). Parado sem marcar como aplicada.",
+  );
+  process.exit(1);
+};
 
 await atualizarEstatisticasDaCarga("início da aplicação");
 const rl = await etapa("lookups", () => aplicarLookups(importId));
@@ -209,23 +247,37 @@ if (rl.funcoesSemConsiderar.length) {
   await desfazer(importId);
   process.exit(1);
 }
+conferirPosse();
 const rp = await etapa("pessoas", () => aplicarPessoas(importId));
+conferirPosse();
 const rc = await etapa("contratos", () => aplicarContratos(importId));
+conferirPosse();
 const rpr = await etapa("produtos", () => aplicarProdutos(importId));
+conferirPosse();
 const rx = await etapa("conexos", () => aplicarConexos(importId));
+conferirPosse();
 // Atualizações por último, como no fluxo antigo da tela: as inclusões já
 // criaram produtos/contratos/lookups que uma linha de atualização pode citar.
 await atualizarEstatisticasDaCarga("antes das atualizações");
 const ra = await etapa("atualizações", () => aplicarAtualizacoes(importId));
+conferirPosse();
 // As colunas calc_* são materializadas: sem isto a grade e o dashboard ficariam
 // com o valor de antes da carga.
 await etapa("recálculo (calc_*)", () => recalcularPorImportacao(importId));
 clearInterval(amostra);
 clearInterval(pulso);
 
-await execute(`update conexos_import set status = 'APLICADA', trava_ate = null where id = @p0`, [
-  importId,
-]);
+// Só se a carga ainda é deste roteiro (1.4.36).
+const concluiu = await execute(
+  `update conexos_import
+      set status = 'APLICADA', trava_ate = null, dono = null, vivo_ate = null
+    where id = @p0 and status = 'APLICANDO' and dono = @p1`,
+  [importId, DONO],
+);
+if (!concluiu) {
+  perdeuACarga = true;
+  conferirPosse();
+}
 
 console.log(
   `\n${leitura.totalLinhas.toLocaleString("pt-BR")} linhas em ${((Date.now() - t0) / 1000 / 60).toFixed(1)} min   pico ${(pico / 1024 / 1024).toFixed(0)} MB\n`,

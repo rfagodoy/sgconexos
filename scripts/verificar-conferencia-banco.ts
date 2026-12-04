@@ -18,7 +18,7 @@
  * no fim.
  */
 import ExcelJS from "exceljs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { execute, getPool, query, queryOne } from "../src/db/client";
@@ -42,22 +42,35 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
   const antes = await queryOne<{ n: number; m: Date }>(
     `select count(*) as n, max(atualizado_em) as m from conexos`,
   );
+  // Como a rota de envio (1.4.36): a conferência nasce com a posse deste
+  // processo e a planilha fica no banco.
+  const { instancia } = await import("../src/lib/instancia");
+  const { prazoMs } = await import("../src/lib/trava-com-dono");
+  const tomadaEm = Date.now();
   await execute(
-    `insert into conferencias (id, usuario, usuario_nome, arquivo_nome, alcance, status, arquivo_tmp)
-     values (@p0, 'verificacao', 'Verificação', 'sharepoint-teste.xlsx', 'BASE', 'LENDO', @p1)`,
-    [ID, arquivo],
+    `insert into conferencias (id, usuario, usuario_nome, arquivo_nome, alcance, status, dono, vivo_ate)
+     values (@p0, 'verificacao', 'Verificação', 'sharepoint-teste.xlsx', 'BASE', 'LENDO', @p1,
+             dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset()));
+     insert into conferencias_arquivo (conferencia_id, conteudo, nome)
+     values (@p0, @p2, 'sharepoint-teste.xlsx')`,
+    [ID, instancia(), await readFile(arquivo)],
   );
   const t0 = Date.now();
   const { executarConferencia } = await import("../src/lib/conexos/conferencia/execucao");
-  await executarConferencia(ID);
+  await executarConferencia(ID, tomadaEm);
   console.log(`  conferência em ${((Date.now() - t0) / 1000).toFixed(1)} s`);
 
   const conf = await queryOne<{
     status: string;
     mensagem: string | null;
     resumo: string | null;
-    arquivo_tmp: string | null;
-  }>(`select status, mensagem, resumo, arquivo_tmp from conferencias where id = @p0`, [ID]);
+    arquivo: number;
+  }>(
+    `select status, mensagem, resumo,
+            (select count(*) from conferencias_arquivo where conferencia_id = @p0) as arquivo
+       from conferencias where id = @p0`,
+    [ID],
+  );
   diga(
     conf?.status === "PRONTA",
     "a conferência termina",
@@ -279,7 +292,10 @@ ${sistema.length.toLocaleString("pt-BR")} conexos na base`);
     `select count(*) as n from conferencias_sp where conferencia_id = @p0`,
     [ID],
   );
-  diga(Number(sobra?.n) === 0 && !conf?.arquivo_tmp, "a área temporária foi limpa");
+  diga(
+    Number(sobra?.n) === 0 && !Number(conf?.arquivo),
+    "a área temporária e a planilha guardada foram limpas",
+  );
 } finally {
   await execute(`delete from conferencias where id = @p0`, [ID]).catch(() => {});
   await rm(pasta, { recursive: true, force: true }).catch(() => {});

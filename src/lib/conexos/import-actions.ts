@@ -232,7 +232,12 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // outra carga gravar por cima de dado parcial. Como o prazo e gravado aqui
     // e nunca mais mexido, a aplicacao tambem nao precisa renovar nada enquanto
     // roda — o que importa numa carga de 200 mil linhas, que leva ~27 minutos.
-    if (!(await tomarAplicacao(data.importId))) {
+    //
+    // (1.4.36) A mesma instrução grava a POSSE (dono e prazo), que o pulso
+    // renova enquanto a aplicação roda: é por ela que a outra máquina sabe que
+    // a carga APLICANDO está viva. A trava sem fim continua como antes.
+    const posse = await tomarAplicacao(data.importId);
+    if (!posse) {
       const cur = await queryOne<{ status: string }>(
         `select status from conexos_import where id = @p0`,
         [data.importId],
@@ -263,6 +268,11 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     // que a tela de Administração manda usar. O desfazer é recusado enquanto
     // a carga está APLICANDO (`desfazerImportacao`).
     const auditId = `au-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    // A carga deixa de ser deste processo: no `Set` e no banco (1.4.36).
+    const largar = () => {
+      soltarAplicacao(data.importId);
+      return posse.soltar();
+    };
     // Se a Auditoria não grava, a carga não começa: solta, ela vira órfã e a
     // varredura a desfaz (não há o que desfazer) e libera a importação.
     await execute(
@@ -282,8 +292,8 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
         cab.arquivo_hash,
         data.importId,
       ],
-    ).catch((erro) => {
-      soltarAplicacao(data.importId);
+    ).catch(async (erro) => {
+      await largar();
       throw erro;
     });
 
@@ -313,13 +323,16 @@ export const aplicarImportacao = createServerFn({ method: "POST" })
     //
     // Com paciência de conexão (1.4.3): se o banco some por alguns minutos
     // entre duas instruções, a carga espera e segue, em vez de cair.
-    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch((erro) => {
-      soltarAplicacao(data.importId);
-      throw erro;
-    });
+    const { PACIENCIA_SEGUNDO_PLANO_MS } = await import("./import-recuperacao").catch(
+      async (erro) => {
+        await largar();
+        throw erro;
+      },
+    );
+    // A posse vai junto: a aplicação para se a perder (1.4.36).
     void comPacienciaDeConexao(PACIENCIA_SEGUNDO_PLANO_MS, () =>
-      executarAplicacao(data.importId, auditId, cab, tAplicacao),
-    ).finally(() => soltarAplicacao(data.importId));
+      executarAplicacao(data.importId, auditId, cab, tAplicacao, posse),
+    ).finally(largar);
     return { ...vazio, ok: true, emAndamento: true, auditId };
   });
 
@@ -450,9 +463,12 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
       desfazerImportacaoCompleta,
       estaSendoDesfeita,
       seNinguemDesfaz,
+      parouSemPosse,
     } = await import("./import-desfazer");
     // O sistema pode já estar desfazendo esta carga sozinho (1.4.3), ou outro
-    // clique no mesmo botão. Duas ao mesmo tempo, não.
+    // clique no mesmo botão — nesta máquina ou na outra (1.4.36). Duas ao
+    // mesmo tempo, não. Esta consulta só adianta a recusa (antes das
+    // conferências abaixo); quem decide é a posse, tomada em `seNinguemDesfaz`.
     const jaDesfazendo = {
       ...vazio,
       ok: false,
@@ -460,7 +476,7 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
         "Esta carga já está sendo desfeita (pelo sistema, depois da queda, ou por outro " +
         "clique). Aguarde: a Auditoria mostra quando terminar.",
     };
-    if (estaSendoDesfeita(log.import_id)) return jaDesfazendo;
+    if (await estaSendoDesfeita(log.import_id)) return jaDesfazendo;
     if (!(await podeDesfazer(log.import_id)))
       return {
         ...vazio,
@@ -485,22 +501,33 @@ export const desfazerImportacao = createServerFn({ method: "POST" })
     // conexos e cadastros, ninguém grava, gera conexos nem inicia outra carga.
     // Se cair no meio, a carga fica DESFAZENDO e a varredura a retoma.
     //
-    // A trava é tomada DENTRO de `seNinguemDesfaz`: entre tomar a trava e
-    // começar, a varredura não pode ver uma carga DESFAZENDO sem dono e
-    // retomá-la por conta própria.
+    // A trava é tomada DENTRO de `seNinguemDesfaz`, com a posse da carga já no
+    // banco (1.4.36): entre tomar a trava e começar, a varredura de nenhuma
+    // máquina pode ver uma carga DESFAZENDO sem dono e retomá-la por conta
+    // própria. O `sinal` da posse para o desfazer se ela se perder no meio.
     const { avisarImportacaoMudou } = await import("./import-servidor");
     let semTrava = false;
     let resultado: Awaited<ReturnType<typeof desfazerImportacaoCompleta>> | undefined;
+    let minha: Parameters<typeof parouSemPosse>[0] = null;
     try {
-      resultado = await seNinguemDesfaz(importId, async () => {
+      resultado = await seNinguemDesfaz(importId, async (posse) => {
+        minha = posse;
         if (!(await tomarDesfazer(importId, sessao.nome || sessao.login))) {
           semTrava = true;
           return undefined;
         }
         await avisarImportacaoMudou();
         // Quem clicou vai para o histórico de cadastros (1.4.30).
-        return desfazerImportacaoCompleta(importId, sessao);
+        return desfazerImportacaoCompleta(importId, sessao, posse.sinal);
       });
+    } catch (erro) {
+      // A posse se perdeu no meio (1.4.36): outra máquina tomou a carga e a
+      // termina. Não é falha deste pedido nem vai para Administração › Erros:
+      // para quem clicou, é a mesma situação de "já está sendo desfeita".
+      if (!parouSemPosse(minha, erro)) throw erro;
+      const { registrar } = await import("@/lib/log");
+      registrar("aviso", "importacao.desfazer_sem_posse", { importId });
+      resultado = undefined;
     } finally {
       // Terminou (o cabeçalho saiu e a trava com ele) ou falhou (a carga fica
       // DESFAZENDO, travada, até a varredura concluir): a tela dos outros
@@ -613,6 +640,10 @@ export const liberarImportacao = createServerFn({ method: "POST" })
   .handler(async ({ data }): Promise<{ ok: boolean }> => {
     const { avisarImportacaoMudou } = await import("./import-servidor");
     await exigirPermissao("administracao.acessar");
+    // Só a trava (1.4.36: `dono`/`vivo_ate` ficam). Liberar nunca parou uma
+    // aplicação viva; e tirar a posse dela deixaria a outra máquina marcá-la
+    // como interrompida — e alguém desfazê-la pela tela — com ela ainda
+    // gravando, porque as etapas sem lote não têm ponto de parada.
     const alteradas = await execute(`update conexos_import set trava_ate = null where id = @p0`, [
       data.importId,
     ]);

@@ -3,16 +3,19 @@
  * framework como `rota-planilha.ts` e `rota-inconsistencias.ts`:
  *
  *   - ENVIO: o corpo é a planilha crua (a tela mede o envio pelo
- *     `XMLHttpRequest`). O arquivo vai para um temporário, a conferência nasce
- *     e roda em segundo plano; a resposta é só o id.
+ *     `XMLHttpRequest`). A conferência nasce e roda em segundo plano; a
+ *     resposta é só o id.
  *   - PLANILHA: a de ajustes (inteira ou de um motivo) ou a já corrigida.
  *
- * A planilha do SharePoint NÃO é guardada no banco (decisão de 15/10): fica no
- * temporário só enquanto a conferência roda.
+ * A planilha do SharePoint fica guardada só enquanto a conferência existe em
+ * andamento (decisão de 15/10). Até a 1.4.35 num temporário desta máquina;
+ * desde a 1.4.36 no banco (`conferencias_arquivo`, migração 056), para a
+ * conferência parada em COLUNAS poder seguir em qualquer uma das duas
+ * máquinas. É apagada ao concluir, cancelar ou recuperar.
  */
 import { pastaTemporaria } from "@/lib/pasta-temporaria";
 import { createReadStream } from "node:fs";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { createHash } from "node:crypto";
@@ -41,25 +44,31 @@ export async function responderConferencia(request: Request): Promise<Response |
   if (sessao.mustChangePassword) return texto(403, RECUSA_TROCA_DE_SENHA);
   if (!sessao.permissoes.has(PERMISSAO))
     return texto(403, "Sem permissão para esta operação (requer conferir com o SharePoint).");
-  const { execute, query, queryOne } = await import("@/db/client");
+  const { execute, queryOne } = await import("@/db/client");
 
   if (url.pathname === CAMINHO_ENVIO_CONFERENCIA) {
     if (request.method !== "POST") return texto(405, "Método não permitido.");
     // Uma por vez: são 165 mil linhas lidas e milhares de conexos recalculados.
-    // Só conta a que roda de fato neste processo (1.4.1): a que parou sem
-    // gravar o fim (serviço reiniciou, banco sem espaço) não segura as outras.
-    const { estaRodando } = await import("./em-execucao");
-    const rodando = (
-      await query<{ id: string; usuario_nome: string | null }>(
-        `select id, coalesce(usuario_nome, usuario) as usuario_nome from conferencias
-          where status in ('LENDO', 'COMPARANDO')`,
-      )
-    ).find((conferencia) => estaRodando(conferencia.id));
-    if (rodando)
-      return texto(
-        409,
-        `Já há uma conferência em andamento (${rodando.usuario_nome ?? "outro usuário"}). Aguarde ela terminar.`,
+    // Só conta a que roda de fato (1.4.1): a que parou sem gravar o fim
+    // (serviço reiniciou, banco sem espaço) não segura as outras. Desde a
+    // 1.4.36 "de fato" é o dono vivo no BANCO, de qualquer das máquinas: até
+    // a 1.4.35 só contava a deste processo, e a outra máquina aceitava uma
+    // segunda ao mesmo tempo.
+    const { instancia, nomeInstancia } = await import("@/lib/instancia");
+    const { prazoMs, sqlDonoVivo } = await import("@/lib/trava-com-dono");
+    const outraEmAndamento = () =>
+      queryOne<{ usuario_nome: string | null }>(
+        `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias
+          where status in ('LENDO', 'COMPARANDO') and ${sqlDonoVivo("@p0", "@p1")}`,
+        [instancia(), nomeInstancia()],
       );
+    const recusaUmaPorVez = (quem: string | null | undefined) =>
+      texto(
+        409,
+        `Já há uma conferência em andamento (${quem ?? "outro usuário"}). Aguarde ela terminar.`,
+      );
+    const rodando = await outraEmAndamento();
+    if (rodando) return recusaUmaPorVez(rodando.usuario_nome);
     let nome = "sharepoint.xlsx";
     try {
       nome = decodeURIComponent(request.headers.get(CAB_NOME) ?? "") || nome;
@@ -87,14 +96,24 @@ export async function responderConferencia(request: Request): Promise<Response |
       const { conferirZip } = await import("../zip-conferido");
       const grande = recusaPorTamanho(nome, bytes) ?? (await conferirZip(nome, bytes));
       if (grande) return texto(grande.status, grande.mensagem);
-      const pasta = await mkdtemp(join(pastaTemporaria(), "sgconexos-conferencia-"));
-      const caminho = join(pasta, "sharepoint.xlsx");
-      await writeFile(caminho, bytes);
       const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-      await execute(
+      // (1.4.36) Numa instrução só: confere de novo o "uma por vez" (a outra
+      // máquina pode ter começado uma depois da conferência acima) e cria a
+      // conferência já com a posse deste processo — sem dono, a outra máquina
+      // a mostraria como interrompida até o pulso começar. `updlock,
+      // holdlock` faz o segundo pedido simultâneo esperar esta instrução, e
+      // então ver a conferência nova; a trava dura só esta instrução.
+      // Lido ANTES do insert: a desistência local conta daqui (`iniciarPulso`).
+      const tomadaEm = Date.now();
+      const criou = await execute(
         `insert into conferencias
-           (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id, status, arquivo_tmp)
-         values (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, 'LENDO', @p8)`,
+           (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id,
+            status, dono, vivo_ate)
+         select @p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7,
+                'LENDO', @p8, dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset())
+          where not exists (
+            select 1 from conferencias with (updlock, holdlock)
+             where status in ('LENDO', 'COMPARANDO') and ${sqlDonoVivo("@p8", "@p9")})`,
         [
           id,
           sessao.login,
@@ -104,11 +123,25 @@ export async function responderConferencia(request: Request): Promise<Response |
           createHash("sha256").update(bytes).digest("hex"),
           importId ? "CARGA" : "BASE",
           importId,
-          caminho,
+          instancia(),
+          nomeInstancia(),
         ],
       );
+      if (!criou) return recusaUmaPorVez((await outraEmAndamento())?.usuario_nome);
+      // A planilha, à parte e fora da trava acima (dezenas de MB). Se não
+      // entrar, a conferência recém-criada sai junto: nada fica "em andamento"
+      // sem arquivo.
+      try {
+        await execute(
+          `insert into conferencias_arquivo (conferencia_id, conteudo, nome) values (@p0, @p1, @p2)`,
+          [id, bytes, nome.slice(0, 260)],
+        );
+      } catch (erro) {
+        await execute(`delete from conferencias where id = @p0`, [id]).catch(() => {});
+        throw erro;
+      }
       const { executarConferencia } = await import("./execucao");
-      void executarConferencia(id);
+      void executarConferencia(id, tomadaEm);
       return new Response(JSON.stringify({ id }), {
         headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
       });

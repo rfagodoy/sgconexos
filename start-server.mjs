@@ -422,6 +422,12 @@ const servidorHttp = http
     const numeroDaRequisicao = String(++requisicoes);
     SINAIS_DE_DESISTENCIA.set(numeroDaRequisicao, desistencia.signal);
     headers.set("x-sg-requisicao", numeroDaRequisicao);
+    // O endereço da CONEXÃO (1.4.36). Este servidor entrega a aplicação uma
+    // `Request` crua, sem o socket: `getRequestIP()` volta vazio, e o limite de
+    // login por IP via todo mundo como um endereço só. Sempre sobrescrito aqui:
+    // o que o navegador mandar com esse nome não vale. (Só aqui: no `vite dev`
+    // este arquivo não roda e o cabeçalho NÃO é sobrescrito — vale só em dev.)
+    headers.set("x-sg-ip-direto", req.socket.remoteAddress ?? "");
     res.on("close", () => {
       if (!res.writableEnded) desistencia.abort();
       // Fica mais um pouco: a aplicação ainda pode perguntar por ele entre uma
@@ -484,6 +490,28 @@ const servidorHttp = http
       // deixaria um temporizador vivo para sempre.
       if (/^text\/event-stream/i.test(response.headers.get("content-type") || "")) {
         if (!response.body) return res.end();
+        const fluxo = Readable.fromWeb(response.body);
+        res.on("close", () => fluxo.destroy());
+        fluxo.on("error", () => res.destroy());
+        fluxo.pipe(res);
+        return;
+      }
+
+      // Arquivo para baixar (as planilhas geradas no servidor) também vai em
+      // fluxo (1.4.36). Antes caía no `arrayBuffer()` abaixo, que juntava o
+      // arquivo inteiro na memória — a exportação de Conexos, que desde a
+      // 1.4.36 sai do banco em partes de 4 MB justamente para não fazer isso,
+      // subia +140 MB de memória num arquivo de 100 MB. O `pipe` respeita o
+      // ritmo de quem baixa: a próxima parte só é lida quando a anterior saiu.
+      if (/^attachment/i.test(response.headers.get("content-disposition") || "") && response.body) {
+        // Quem pediu já desistiu: nada de ler o arquivo do banco para ninguém.
+        if (res.destroyed) {
+          await response.body.cancel().catch(() => {});
+          return;
+        }
+        const tamanho = response.headers.get("content-length");
+        if (tamanho) res.setHeader("Content-Length", tamanho);
+        if (encodingDoSsr) res.setHeader("Content-Encoding", encodingDoSsr);
         const fluxo = Readable.fromWeb(response.body);
         res.on("close", () => fluxo.destroy());
         fluxo.on("error", () => res.destroy());

@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.35"
+#define AppVersion "1.4.36"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
@@ -246,6 +246,9 @@ var
 
   PagSmtp: TInputQueryWizardPage;
 
+  { Chave de segredos de outra instalação (1.4.36): só na instalação nova. }
+  PagChave: TInputQueryWizardPage;
+
   { --- resultado da instalação --- }
   BancoFalhou, ServicoFalhou: Boolean;
 
@@ -425,6 +428,15 @@ begin
   Result := (n >= 1) and (n <= 65535);
 end;
 
+{ Chave de segredos (1.4.36): exatamente 64 caracteres hexadecimais, a mesma
+  regra de src/lib/segredos.ts. Uma chave fora disso o sistema ignora, e os
+  segredos gravados pela outra máquina não abririam. }
+function ChaveSegredosValida(const S: String): Boolean;
+begin
+  Result := (Length(S) = 64) and SoTem(S, '') and
+            (not TemProibido(S, 'GHIJKLMNOPQRSTUVWXYZghijklmnopqrstuvwxyz'));
+end;
+
 { Pasta padrao da instalacao. Numa atualizacao (inclusive silenciosa) e a pasta
   ja existente; numa instalacao nova, "Arquivos de Programas". }
 function PastaPadrao(Param: String): String;
@@ -518,6 +530,13 @@ function FaltaLoginNoEnv(): Boolean;
 begin
   Result := EhAtualizar and EnvLido and
             ((EnvValor('SQLSERVER_USER') = '') or (EnvValor('SQLSERVER_PASSWORD') = ''));
+end;
+
+{ "Instalar do zero" sobre uma instalação que já tem a chave dos segredos: ela
+  é mantida (ver MontarEnv), e a tela da chave de outra instalação não aparece. }
+function MantemChaveAnterior(): Boolean;
+begin
+  Result := AntAchou and EnvLido and (EnvValor('SG_CHAVE_SEGREDOS') <> '');
 end;
 
 { Chaves que a atualizacao acrescenta ao .env quando faltarem.
@@ -1706,6 +1725,20 @@ begin
   PagSmtp.Add('Senha:', True);
   PagSmtp.Add('E-mail remetente:', False);
 
+  { --- Chave de segredos de outra instalação (1.4.36) --------------------
+    Duas máquinas atrás de um balanceador usam o MESMO banco. O segredo do SSO
+    e a senha do e-mail ficam no banco cifrados com SG_CHAVE_SEGREDOS, que
+    está no .env de cada máquina: com uma chave gerada em cada uma, o que uma
+    grava a outra não abre (PRD, 03/12/2026). Na segunda máquina, cola-se aqui
+    a chave da primeira. Em branco, o db-setup gera uma, como sempre. }
+  PagChave := CreateInputQueryPage(PagSmtp.ID,
+    'Chave de segredos', 'Segundo servidor com o mesmo banco — opcional',
+    'Só para um SEGUNDO servidor do sistema que vai usar o mesmo banco de uma instalação ' +
+    'que já existe (dois servidores atrás de um balanceador): copie a linha SG_CHAVE_SEGREDOS ' +
+    'do arquivo .env do primeiro servidor e cole aqui só o valor, os 64 caracteres depois do "=". ' +
+    'Numa instalação única, deixe em branco: a chave é gerada.');
+  PagChave.Add('Chave de segredos de outra instalação (deixe em branco para gerar):', True);
+
   { --- Pré-preenchimento a partir da instalação encontrada ---------------- }
   if AntPasta <> '' then begin
     Env := AddBackslash(AntPasta) + '.env';
@@ -1755,6 +1788,12 @@ begin
   { Instalação nova cria o admin com a senha inicial: nada a redefinir. }
   if PageID = PagAdmin.ID then begin
     Result := not AntAchou;
+    exit;
+  end;
+  { Chave de outra instalação (1.4.36): só na instalação nova, e não quando a
+    chave da instalação anterior é mantida. }
+  if PageID = PagChave.ID then begin
+    Result := EhAtualizar or MantemChaveAnterior;
     exit;
   end;
   { Login sysadmin no .env: só na atualização, e só quando é o caso (1.4.28). }
@@ -2065,6 +2104,20 @@ begin
             mbError, MB_OK, IDOK);
       Result := False;
     end;
+  end
+
+  else if CurPageID = PagChave.ID then begin
+    { (1.4.36) Em branco, a chave é gerada; preenchida, tem de ser a chave
+      inteira: uma chave errada só apareceria depois, nos segredos que não
+      abrem. }
+    if (Trim(PagChave.Values[0]) <> '') and
+       (not ChaveSegredosValida(Trim(PagChave.Values[0]))) then begin
+      Caixa('A chave de segredos tem exatamente 64 caracteres, só números e letras de A a F. ' +
+            'Copie o valor de SG_CHAVE_SEGREDOS do .env do outro servidor (o que vem depois ' +
+            'do "="), ou deixe o campo em branco para gerar uma chave nova.',
+            mbError, MB_OK, IDOK);
+      Result := False;
+    end;
   end;
 end;
 
@@ -2185,6 +2238,15 @@ begin
     S := S + Space + PagSmtp.Values[0] + ':' + PagSmtp.Values[1] + NewLine
   else
     S := S + Space + 'não configurado (pode ser feito depois na tela de Administração)' + NewLine;
+
+  { (1.4.36) A chave mantida da instalação anterior já aparece no bloco de cima. }
+  if not MantemChaveAnterior then begin
+    S := S + NewLine + 'Chave de segredos (SSO e e-mail):' + NewLine;
+    if Trim(PagChave.Values[0]) <> '' then
+      S := S + Space + 'copiada de outra instalação com o mesmo banco' + NewLine
+    else
+      S := S + Space + 'gerada nesta instalação' + NewLine;
+  end;
 
   Result := S;
 end;
@@ -2995,12 +3057,22 @@ begin
     anterior. O banco não é apagado nessa opção; com uma chave nova, o que
     está cifrado nele ficaria ilegível e teria de ser informado de novo. O
     db-setup só gera uma chave quando o .env não tem nenhuma. }
-  if AntAchou and EnvLido and (EnvValor('SG_CHAVE_SEGREDOS') <> '') then
+  if MantemChaveAnterior then
     S := S + #13#10 +
          '# Chave que cifra os segredos de SSO e de e-mail gravados no banco.' + #13#10 +
          '# Mantida da instalação anterior. NÃO altere nem apague: sem ela os segredos' + #13#10 +
          '# precisam ser informados de novo em Administração > Configurações.' + #13#10 +
-         'SG_CHAVE_SEGREDOS=' + EnvValor('SG_CHAVE_SEGREDOS') + #13#10;
+         'SG_CHAVE_SEGREDOS=' + EnvValor('SG_CHAVE_SEGREDOS') + #13#10
+  { Segundo servidor com o mesmo banco (1.4.36): a chave do primeiro, colada
+    na tela "Chave de segredos" e já conferida (64 hexadecimais). Com ela no
+    .env, o db-setup não gera outra. }
+  else if Trim(PagChave.Values[0]) <> '' then
+    S := S + #13#10 +
+         '# Chave que cifra os segredos de SSO e de e-mail gravados no banco.' + #13#10 +
+         '# Copiada de outra instalação com o mesmo banco: tem de ser IGUAL nos dois' + #13#10 +
+         '# servidores. NÃO altere nem apague: sem ela os segredos precisam ser' + #13#10 +
+         '# informados de novo em Administração > Configurações.' + #13#10 +
+         'SG_CHAVE_SEGREDOS=' + Trim(PagChave.Values[0]) + #13#10;
   Result := S;
 end;
 
@@ -3774,6 +3846,13 @@ end;
 { Backup diário (1.2, issue #32): tarefa agendada do Windows que roda o
   backup-rotina.mjs às 02:00, como SYSTEM.
 
+  Dois servidores com o mesmo banco (1.4.36): a tarefa é criada nas duas
+  máquinas, e as duas disparam às 02:00. A rotina se acerta pelo banco (trava
+  do SQL Server e o dia marcado em tarefas_avulsas): só uma faz o backup, e a
+  outra sai com 0, sem erro. Assim, se uma das máquinas estiver fora, a outra
+  faz. Isso só vale com o argumento --agendado, que a tarefa leva: rodado à
+  mão, sem ele, o script sempre faz o backup.
+
   Por que SYSTEM, e não Serviço Local como o serviço (1.4.28): quem grava o
   .bak é o próprio SQL Server, mas a rotina também APAGA os backups vencidos
   (retenção), direto na pasta de backup da instância. Essa pasta (em geral
@@ -3825,7 +3904,11 @@ begin
   Status('Agendando o backup diário do banco...');
   { /TR com aspas internas escapadas por \" — é a regra do schtasks, não do Inno. }
   Acao := '\"' + ExpandConstant('{app}\node.exe') + '\" \"' +
-          ExpandConstant('{app}\backup-rotina.mjs') + '\"';
+          ExpandConstant('{app}\backup-rotina.mjs') + '\" --agendado';
+  { --agendado (1.4.36): só a tarefa confere e marca no banco o "backup do
+    dia", para duas máquinas não fazerem o mesmo backup; rodado à mão, sem o
+    argumento, o backup-rotina.mjs sempre faz um backup. A atualização recria
+    a tarefa (/F), e assim a de versões anteriores ganha o argumento. }
   Exec(ExpandConstant('{sys}\schtasks.exe'),
        '/Create /F /TN "' + TAREFA_BACKUP + '" /SC DAILY /ST 02:00 /RU SYSTEM /RL HIGHEST ' +
        '/TR "' + Acao + '"',
@@ -3834,7 +3917,7 @@ begin
     Caixa('Não foi possível agendar o backup diário do banco (código ' +
           IntToStr(Code) + ').' + #13#10 + #13#10 +
           'O sistema foi instalado normalmente. O backup pode ser agendado depois ' +
-          'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs" na ' +
+          'pelo Agendador de Tarefas, rodando "node.exe backup-rotina.mjs --agendado" na ' +
           'pasta da instalação.', mbError, MB_OK, IDOK);
 end;
 

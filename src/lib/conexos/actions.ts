@@ -402,7 +402,7 @@ export const cancelarExportacaoConexos = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const sessao = await exigirAutenticado();
     const { cancelarExportacao } = await import("./exportacao-tarefas");
-    cancelarExportacao(sessao.userId, data.id);
+    await cancelarExportacao(sessao.userId, data.id);
     return { ok: true };
   });
 
