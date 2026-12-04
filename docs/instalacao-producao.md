@@ -14,7 +14,7 @@ Com os pré-requisitos da seção 1 prontos, são três passos:
 | 2 | Entrar com o `admin` e trocar a senha | 3 | 5 min |
 | 3 | Cadastrar os usuários e fazer a conferência final | 4 e 5 | 20 min |
 
-Os **anexos** só são necessários quando algo da seção 1 ainda não existe no ambiente: banco a preparar pelo DBA (Anexo A), HTTPS a publicar pelo IIS (Anexo B) ou pelo nginx (Anexo C), e login com a conta Microsoft (Anexo D). O Anexo E traz o roteiro de restauração de backup.
+Os **anexos** só são necessários quando algo da seção 1 ainda não existe no ambiente: banco a preparar pelo DBA (Anexo A), HTTPS a publicar pelo IIS (Anexo B) ou pelo nginx (Anexo C), e login com a conta Microsoft (Anexo D). O Anexo E traz o roteiro de restauração de backup, e o Anexo F, o que muda com **dois servidores do sistema atrás de um balanceador**, usando o mesmo banco.
 
 ---
 
@@ -101,6 +101,7 @@ Se for diferente, não execute: baixe o arquivo de novo.
 | Banco de dados — Teste de conexão | Clique em **Testar conexão** e só avance quando der certo. A tela diz se o sistema vai criar o login `sgconexos_app`; se o login de instalação não puder criar logins, ela avisa que o sistema vai usar o próprio login digitado (que então fica gravado no `.env`), e ele **não pode** ser `sysadmin`. Se o login `sgconexos_app` **já existir** no SQL Server, a tela avisa e, durante a instalação, o instalador **pergunta antes de trocar a senha dele** (veja a nota abaixo da tabela) |
 | Aplicação | Porta `3000` e deixe marcado o **backup diário**. Com **nginx neste mesmo servidor**, escolha **Atrás de proxy reverso já configurado**. Nos outros casos (IIS pelo Anexo B, ou nginx em outro servidor), escolha **Acesso direto pela rede, nesta porta** |
 | E-mail (SMTP) | Opcional. Pode deixar em branco |
+| Chave de segredos | Só no **segundo servidor** com o mesmo banco (Anexo F): cole o valor de `SG_CHAVE_SEGREDOS` do `.env` do primeiro. Numa instalação única, deixe em branco: a chave é gerada |
 | Pronto para instalar | Confira o resumo e clique em **Instalar** |
 | Concluído | Deixe marcado **Abrir o SGConexos no navegador** e clique em **Concluir** |
 
@@ -158,7 +159,7 @@ Libere o sistema para os usuários só com todos os itens marcados.
 | Parar / iniciar | `net stop SGConexos` / `net start SGConexos` (PowerShell como Administrador) |
 | Logs | `C:\Program Files\SGConexos\logs\`: comece pelo `sgconexos-AAAA-MM-DD.log`. Os diários ficam **90 dias** (`SG_LOG_DIAS` no `.env`) |
 | Erros vistos pelo sistema | **Administração › Erros** |
-| Backup | Diário às **02:00**, guarda os **14 últimos dias**, na pasta de backup do SQL Server. Para mudar os dias, altere `SG_BACKUP_DIAS` no `.env`. Para restaurar, veja o Anexo E |
+| Backup | Diário às **02:00**, guarda os **14 últimos dias**, na pasta de backup do SQL Server. Para mudar os dias, altere `SG_BACKUP_DIAS` no `.env`. Para restaurar, veja o Anexo E. Com dois servidores, só um faz o backup de cada dia (Anexo F) |
 
 - **Não pare o serviço durante uma importação.** Se uma importação for interrompida, use o **Desfazer** da carga na tela de Auditoria, em vez de importar de novo.
 - Faça um backup manual antes de importações muito grandes.
@@ -167,6 +168,8 @@ Libere o sistema para os usuários só com todos os itens marcados.
 - Renove o certificado e, se usar o login Microsoft, o segredo do Entra ID antes do vencimento.
 
 ### 6.2 Atualizar para uma nova versão
+
+Com **dois servidores** no mesmo banco, siga a ordem do Anexo F, F.4.
 
 1. Combine um horário em que ninguém esteja importando planilha.
 2. Confira o SHA-256 do instalador novo, como na seção 2.1, com o código das notas da versão.
@@ -460,6 +463,71 @@ ALTER USER sgconexos_app WITH LOGIN = sgconexos_app;
 **Restaurando em outro servidor**, copie também a linha `SG_CHAVE_SEGREDOS` do `.env` de origem para o `.env` do servidor novo, antes de iniciar o serviço. Sem ela, o login pela conta Microsoft e o envio de e-mail ficam como não configurados, e os dois segredos precisam ser informados de novo em Administração › Configurações.
 
 **Backup de versão mais antiga que o sistema instalado** (por exemplo, o `antes_de_`): depois do passo 3, execute de novo o instalador da versão atual em **Atualizar a instalação existente**. Ele aplica as atualizações de banco que faltam. O caminho contrário, um banco mais novo que o sistema instalado, não é suportado: instale a versão correspondente do sistema.
+
+---
+
+## Anexo F — Dois servidores atrás de um balanceador
+
+A partir da versão 1.4.36, o sistema pode rodar em **duas máquinas** atrás de um balanceador (por exemplo, o Citrix NetScaler), **as duas ligadas ao mesmo banco**. Cada máquina tem a própria instalação, o próprio serviço e o próprio `.env`. As tarefas longas (importação, conferência, exportação), as sessões e os avisos entre usuários ficam no banco, e por isso o balanceador não precisa mandar o mesmo usuário sempre para a mesma máquina.
+
+Instale a máquina 1 como de costume (seção 2). Na máquina 2, siga a mesma seção, com o mesmo SQL Server e o mesmo nome de banco (**Já existe — apenas configurar**), e veja os itens abaixo.
+
+### F.1 A mesma chave de segredos nas duas máquinas
+
+O segredo do login Microsoft e a senha do e-mail ficam gravados **no banco**, cifrados com a chave `SG_CHAVE_SEGREDOS` do `.env`. Se cada máquina tiver uma chave, o que uma grava a outra não abre: o login Microsoft e o e-mail passam a funcionar só numa delas.
+
+- **Instalação nova da máquina 2:** na tela **Chave de segredos**, cole o valor de `SG_CHAVE_SEGREDOS` do `.env` da máquina 1 (os 64 caracteres depois do `=`). O instalador recusa um valor que não tenha exatamente 64 caracteres de `0` a `9` e `A` a `F`.
+- **As duas máquinas já instaladas, cada uma com a sua chave** (o caso de quem instalou antes da 1.4.36):
+  1. Abra o `.env` da máquina 1 (`C:Program FilesSGConexos.env`, como Administrador) e copie a linha `SG_CHAVE_SEGREDOS=...`.
+  2. No `.env` da máquina 2, substitua a linha `SG_CHAVE_SEGREDOS` por ela. As duas linhas ficam **idênticas**.
+  3. Reinicie o serviço nas duas: `net stop SGConexos` e `net start SGConexos`.
+  4. Em **Administração › Configurações**, informe de novo, **uma vez**, o segredo do cliente do login Microsoft (Anexo D) e a senha do e-mail, se houver. O que a máquina 2 tinha gravado com a chave dela não abre mais com a chave unificada.
+
+Guarde uma cópia da chave junto dos backups do banco (seção 6.1): ela vale para as duas máquinas.
+
+### F.2 Nome de cada máquina: `SG_NOME_INSTANCIA`
+
+Cada tarefa longa grava no banco qual máquina a executa, e os erros em **Administração › Erros** mostram em qual delas aconteceram. O nome padrão é o nome do Windows, sem os caracteres fora de letras, números, ponto e hífen (cada um deles vira hífen).
+
+Acrescente ao `.env` uma linha `SG_NOME_INSTANCIA` **diferente em cada máquina** quando:
+
+- as duas máquinas têm o **mesmo nome** do Windows; ou
+- os nomes só diferem nesses caracteres que viram hífen: `SRV_APP1` e `SRV-APP1`, por exemplo, viram os dois `SRV-APP1`.
+
+```
+SG_NOME_INSTANCIA=SRVAPP01
+```
+
+Use letras, números, ponto e hífen. Com nomes do Windows que já são diferentes, não é preciso.
+
+### F.3 Endereço do usuário: `SG_PROXIES_CONFIAVEIS`
+
+Atrás do balanceador, toda conexão chega à máquina com o IP **do balanceador**. O sistema bloqueia um endereço depois de 20 senhas erradas; sem esta linha, ele contaria todos os usuários como um só endereço, e um usuário errando a senha bloquearia o acesso de todos.
+
+Acrescente ao `.env` das **duas** máquinas o IP (ou os IPs) do NetScaler, separados por vírgula. Vale **haja ou não** um nginx ou IIS local na frente do sistema:
+
+```
+SG_PROXIES_CONFIAVEIS=10.1.0.5, 10.1.0.6
+```
+
+Peça à equipe de rede para confirmar que o NetScaler **acrescenta** o endereço do usuário ao cabeçalho `X-Forwarded-For` (não o substitui). Reinicie o serviço depois de alterar o `.env`.
+
+### F.4 Atualizar com duas máquinas
+
+As duas máquinas precisam rodar a **mesma versão**: uma máquina com a versão antiga, no banco já atualizado, pode gravar dados no formato velho. Atualize sempre nesta ordem:
+
+1. **Pare o serviço nas duas máquinas**: `net stop SGConexos` (PowerShell como Administrador).
+2. **Atualize a máquina 1** (seção 6.2). Ela faz o backup do banco e aplica as atualizações dele.
+3. **Atualize a máquina 2.** Ela encontra o banco já atualizado: não refaz o backup nem as atualizações.
+4. **Inicie o serviço nas duas** (`net start SGConexos`, se o instalador não o tiver iniciado) e abra `/health` em cada uma.
+
+Se as duas forem atualizadas ao mesmo tempo, por engano, o banco não se estraga: a segunda espera, até 10 minutos, a primeira terminar de atualizar o banco, e então encontra tudo aplicado. Mas a ordem acima continua necessária, para nenhuma máquina rodar a versão velha no banco novo.
+
+### F.5 Backup diário com duas máquinas
+
+O instalador agenda a tarefa **SGConexosBackup diario** nas **duas** máquinas, e as duas a disparam às 02:00. **Só uma faz o backup de cada dia**: a que chega primeiro pega uma trava no SQL Server, faz o backup e marca no banco o dia como feito, pela data do relógio do SQL Server. A outra encontra a trava ocupada, ou o dia já marcado, e termina sem fazer nada: no Agendador de Tarefas o último resultado fica `0`, e o log `logsackup-AAAA-MM.log` dessa máquina registra `backup.ja_feito_hoje`. Não é erro, e nada aparece em **Administração › Erros**.
+
+Mantenha a tarefa nas duas máquinas: se uma estiver fora do ar às 02:00, a outra faz o backup. O dia só é marcado depois de um backup que deu certo; se ele falhar, o erro aparece em **Administração › Erros**, como sempre. Para um segundo backup manual no mesmo dia, rode na pasta do sistema `node.exe backup-rotina.mjs --forcar`.
 
 ---
 

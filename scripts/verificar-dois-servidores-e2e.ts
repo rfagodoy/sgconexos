@@ -25,6 +25,7 @@ import ExcelJS from "exceljs";
 import type { Page, Request } from "playwright";
 import { execute, getPool, query, queryOne, sql } from "../src/db/client";
 import { comTravaDoBanco } from "../src/db/trava-do-banco";
+import { casoBackupEmParalelo, casoMigracoesEmParalelo } from "./verificar-backup-e2e";
 import { ETAPAS_APLICACAO } from "../src/lib/conexos/etapas-importacao";
 import {
   EVENTO_COLUNAS as EVENTO_COLUNAS_E2E,
@@ -2527,6 +2528,20 @@ const CASOS_LOGIN: Caso[] = [
   },
 ];
 
+// Backup diário e migrations (1.4.36): não passam pelos servidores, mas pelos
+// scripts do instalador, chamados como as duas máquinas os chamariam. Os casos
+// moram em verificar-backup-e2e.ts (`--duas-maquinas` roda só eles).
+const CASOS_INSTALACAO: Caso[] = [
+  {
+    nome: "backup diário chamado nas duas máquinas ao mesmo tempo: um backup só, sem erro",
+    rodar: () => casoBackupEmParalelo(diga),
+  },
+  {
+    nome: "migrations pedidas pelas duas máquinas ao mesmo tempo: aplicadas uma vez",
+    rodar: () => casoMigracoesEmParalelo(diga),
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -2558,6 +2573,7 @@ export const CASOS: Caso[] = [
   ...CASOS_EXPORTACAO,
   ...CASOS_PRESENCA_EVENTOS,
   ...CASOS_LOGIN,
+  ...CASOS_INSTALACAO,
 ];
 
 async function principal(): Promise<void> {
