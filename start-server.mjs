@@ -491,6 +491,23 @@ const servidorHttp = http
         return;
       }
 
+      // Arquivo para baixar (as planilhas geradas no servidor) também vai em
+      // fluxo (1.4.36). Antes caía no `arrayBuffer()` abaixo, que juntava o
+      // arquivo inteiro na memória — a exportação de Conexos, que desde a
+      // 1.4.36 sai do banco em partes de 4 MB justamente para não fazer isso,
+      // subia +140 MB de memória num arquivo de 100 MB. O `pipe` respeita o
+      // ritmo de quem baixa: a próxima parte só é lida quando a anterior saiu.
+      if (/^attachment/i.test(response.headers.get("content-disposition") || "") && response.body) {
+        const tamanho = response.headers.get("content-length");
+        if (tamanho) res.setHeader("Content-Length", tamanho);
+        if (encodingDoSsr) res.setHeader("Content-Encoding", encodingDoSsr);
+        const fluxo = Readable.fromWeb(response.body);
+        res.on("close", () => fluxo.destroy());
+        fluxo.on("error", () => res.destroy());
+        fluxo.pipe(res);
+        return;
+      }
+
       let body = Buffer.from(await response.arrayBuffer());
       // Comprime respostas grandes (ex.: "Todos" com centenas de milhares de
       // linhas) quando o cliente aceita gzip — corta o tráfego ~10x.

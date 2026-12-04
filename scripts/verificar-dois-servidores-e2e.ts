@@ -1612,6 +1612,441 @@ const CASOS_ZERAGEM: Caso[] = [
   },
 ];
 
+// ─── Exportação (1.4.36) ─────────────────────────────────────────────────────
+//
+// Até a 1.4.35 a exportação em segundo plano vivia num `Map` do processo e num
+// arquivo da pasta temporária LOCAL: lista, download e cancelamento só
+// funcionavam na máquina que a gerou, e "uma geração por vez" valia por
+// processo. Agora a tarefa e o arquivo (em partes de 4 MB) ficam no banco.
+
+/** Segunda pessoa do roteiro (a regra é uma exportação em andamento por pessoa). */
+const LOGIN_2 = "e2e-dois-servidores-2";
+
+/** Colunas pedidas, como a tela mandaria. */
+const COLUNAS_EXPORTACAO = [
+  { id: "id", header: "ID" },
+  { id: "tipoObra", header: "Tipo de obra" },
+  { id: "produto", header: "Obra" },
+  { id: "participante", header: "Participante" },
+  { id: "funcao", header: "Forma de Participação" },
+  { id: "origemDespesa", header: "Origem da Despesa" },
+  { id: "contratante", header: "Contratante" },
+  { id: "numeroContrato", header: "Número do contrato" },
+];
+
+/** ID começando por 2 a 6: perto de 50 mil conexos na base de desenvolvimento. */
+const FILTRO_50_MIL = {
+  id: {
+    kind: "compound",
+    logic: "OR",
+    exprs: ["2", "3", "4", "5", "6"].map((valor) => ({ kind: "text", op: "starts", value: valor })),
+  },
+};
+const contarFiltro50Mil = async () =>
+  Number(
+    (
+      await queryOne<{ n: number }>(
+        `select count(*) as n from conexos where left(id, 1) in ('2', '3', '4', '5', '6')`,
+      )
+    )?.n ?? 0,
+  );
+
+interface Exportacao {
+  id: string;
+  situacao: string;
+  linhas: number;
+  total: number;
+  bytes: number;
+  erro: string;
+  baixada: boolean;
+}
+
+async function pedirExportacao(
+  lado: Lado,
+  cookie: string,
+  filtros: Record<string, unknown>,
+): Promise<Exportacao> {
+  const resposta = await chamarFuncao<Exportacao>(lado, cookie, "iniciarExportacaoConexos", {
+    colunas: COLUNAS_EXPORTACAO,
+    search: "",
+    sort: null,
+    filters: filtros,
+    customColTypes: {},
+  });
+  if (!resposta.valor?.id)
+    throw new Error(`exportação recusada em ${lado}: ${resposta.status} ${resposta.corpo}`);
+  return resposta.valor;
+}
+
+async function listarExportacoes(lado: Lado, cookie: string): Promise<Exportacao[]> {
+  const resposta = await chamarFuncao<Exportacao[]>(
+    lado,
+    cookie,
+    "listarExportacoesConexos",
+    undefined,
+    "GET",
+  );
+  return resposta.valor ?? [];
+}
+
+/** Lista em `lado` a cada segundo até a exportação `id` cair numa de `situacoes`. */
+async function esperarExportacao(
+  lado: Lado,
+  cookie: string,
+  id: string,
+  situacoes: string[],
+  ms: number,
+): Promise<Exportacao | null> {
+  const fim = Date.now() + ms;
+  while (Date.now() < fim) {
+    const achada = (await listarExportacoes(lado, cookie)).find((uma) => uma.id === id);
+    if (achada && situacoes.includes(achada.situacao)) return achada;
+    await esperar(1000);
+  }
+  return null;
+}
+
+/** Baixa em `lado`, em fluxo para o disco. */
+async function baixarExportacao(
+  lado: Lado,
+  cookie: string,
+  id: string,
+  destino: string,
+): Promise<{ status: number; bytes: number; tamanhoDeclarado: number }> {
+  const { createWriteStream } = await import("node:fs");
+  const { stat } = await import("node:fs/promises");
+  const { Readable } = await import("node:stream");
+  const { pipeline } = await import("node:stream/promises");
+  const resposta = await fetch(
+    `${LADOS[lado].base}/api/conexos/exportacao?id=${encodeURIComponent(id)}`,
+    { headers: { cookie, origin: LADOS[lado].base, "sec-fetch-site": "same-origin" } },
+  );
+  if (resposta.status !== 200 || !resposta.body)
+    return { status: resposta.status, bytes: 0, tamanhoDeclarado: 0 };
+  await pipeline(
+    Readable.fromWeb(resposta.body as import("node:stream/web").ReadableStream),
+    createWriteStream(destino),
+  );
+  return {
+    status: resposta.status,
+    bytes: (await stat(destino)).size,
+    tamanhoDeclarado: Number(resposta.headers.get("content-length") ?? -1),
+  };
+}
+
+/** Linhas da aba Conexos do arquivo baixado (as duas do cabeçalho inclusas). */
+async function linhasDaPlanilha(caminho: string): Promise<number> {
+  const leitor = new ExcelJS.stream.xlsx.WorkbookReader(caminho, {
+    entries: "emit",
+    sharedStrings: "cache",
+    styles: "ignore",
+    worksheets: "emit",
+  });
+  let contagem = 0;
+  for await (const aba of leitor) {
+    if ((aba as unknown as { name: string }).name !== "Conexos") continue;
+    for await (const _linha of aba) contagem++;
+  }
+  return contagem;
+}
+
+/** A segunda pessoa, com uma sessão aberta direto no banco. */
+async function segundaPessoa(): Promise<{ cookie: string }> {
+  const bcrypt = await import("bcryptjs");
+  const { nanoid } = await import("nanoid");
+  const { createHash, randomBytes } = await import("node:crypto");
+  await apagarSegundaPessoa();
+  const id = nanoid();
+  await execute(
+    `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
+     values (@p0, 'E2E dois servidores 2', '', @p1, @p2, 'system-admin', 1, 0, 0, @p3, @p3)`,
+    [id, LOGIN_2, await bcrypt.hash(randomBytes(16).toString("hex"), 4), new Date()],
+  );
+  const token = randomBytes(48).toString("base64url");
+  await execute(`insert into sessions (token, user_id, expira_em) values (@p0, @p1, @p2)`, [
+    createHash("sha256").update(token, "utf8").digest("hex"),
+    id,
+    new Date(Date.now() + 2 * 60 * 60_000),
+  ]);
+  return { cookie: `sg_sessao=${token}` };
+}
+
+async function apagarSegundaPessoa(): Promise<void> {
+  await execute(
+    `delete from sessions where user_id in (select id from managed_users where login = @p0)`,
+    [LOGIN_2],
+  );
+  await execute(`delete from managed_users where login = @p0`, [LOGIN_2]);
+}
+
+/** Espera o roteiro não ter exportação em andamento e apaga as dele. */
+async function limparExportacoes(): Promise<void> {
+  const fim = Date.now() + 10 * 60_000;
+  while (Date.now() < fim) {
+    const viva = await queryOne<{ n: number }>(
+      `select count(*) as n from exportacoes
+        where situacao in ('GERANDO', 'CANCELANDO') and dono is not null and vivo_ate > sysdatetimeoffset()`,
+    ).catch(() => null);
+    if (!Number(viva?.n)) break;
+    await esperar(2000);
+  }
+  await execute(`delete from exportacoes where login in (@p0, @p1)`, [LOGIN, LOGIN_2]).catch(
+    () => {},
+  );
+}
+
+const CASOS_EXPORTACAO: Caso[] = [
+  {
+    nome: "exportação de 50 mil linhas pedida em A, listada e baixada em B: o arquivo tem as linhas",
+    async rodar({ cookie, pagina }) {
+      await largarTela(pagina);
+      await limparExportacoes();
+      const esperadas = await contarFiltro50Mil();
+      diga(esperadas > 40_000, `o filtro pega ${esperadas} conexos (perto de 50 mil)`);
+      const pedida = await pedirExportacao("a", cookie, FILTRO_50_MIL);
+      const listada = await esperarExportacao(
+        "b",
+        cookie,
+        pedida.id,
+        ["GERANDO", "PRONTA"],
+        30_000,
+      );
+      diga(!!listada, "B lista a exportação pedida em A", "não apareceu na lista de B");
+      if (!listada) return;
+      const pronta = await esperarExportacao(
+        "b",
+        cookie,
+        pedida.id,
+        ["PRONTA", "ERRO"],
+        15 * 60_000,
+      );
+      diga(
+        pronta?.situacao === "PRONTA" && pronta.linhas === esperadas,
+        `B a vê PRONTA com ${pronta?.linhas} linhas`,
+        JSON.stringify(pronta),
+      );
+      const destino = join(tmpdir(), `e2e-exportacao-${pedida.id}.xlsx`);
+      try {
+        const baixada = await baixarExportacao("b", cookie, pedida.id, destino);
+        diga(
+          baixada.status === 200 && baixada.bytes === pronta?.bytes,
+          `B entrega o arquivo (${baixada.bytes} bytes, ${pronta?.bytes} no banco)`,
+          JSON.stringify(baixada),
+        );
+        const linhas = await linhasDaPlanilha(destino);
+        diga(
+          linhas === esperadas + 2,
+          `o arquivo abre e tem as ${esperadas} linhas`,
+          `${linhas - 2}`,
+        );
+        const depois = (await listarExportacoes("a", cookie)).find((uma) => uma.id === pedida.id);
+        diga(depois?.baixada === true, "A a vê baixada", JSON.stringify(depois));
+        // Contraprova: outro id não sai, nem em B.
+        const outro = await baixarExportacao("b", cookie, "nao-existe", `${destino}.x`);
+        diga(outro.status === 404, "id que não existe: 404 em B", String(outro.status));
+      } finally {
+        await unlink(destino).catch(() => {});
+      }
+      await limparExportacoes();
+    },
+  },
+  {
+    nome: "cancelar em B a exportação gerando em A: CANCELADA em até 70 s, e A para",
+    async rodar({ cookie, pagina }) {
+      await largarTela(pagina);
+      await limparExportacoes();
+      const marca = await marcaDeErros();
+      const pedida = await pedirExportacao("a", cookie, {});
+      const gerando = await esperarQue(async () => {
+        const linha = await queryOne<{ situacao: string; dono: string | null; linhas: number }>(
+          `select situacao, dono, linhas from exportacoes where id = @p0`,
+          [pedida.id],
+        ).catch(() => null);
+        return linha?.situacao === "GERANDO" && !!linha.dono?.startsWith(`${LADOS.a.nome}:`);
+      }, 60_000);
+      diga(gerando, "A está gerando (dono é A)");
+      await esperar(5000);
+      const inicio = Date.now();
+      const cancelou = await chamarFuncao("b", cookie, "cancelarExportacaoConexos", {
+        id: pedida.id,
+      });
+      diga(
+        cancelou.status === 200,
+        "B aceita o cancelamento",
+        `${cancelou.status} ${cancelou.corpo}`,
+      );
+      const cancelada = await esperarExportacao(
+        "b",
+        cookie,
+        pedida.id,
+        ["CANCELADA", "PRONTA", "ERRO"],
+        120_000,
+      );
+      const segundos = Math.round((Date.now() - inicio) / 1000);
+      diga(
+        cancelada?.situacao === "CANCELADA" && segundos <= 70,
+        `CANCELADA em ${segundos} s`,
+        JSON.stringify(cancelada),
+      );
+      const linha = await queryOne<{ dono: string | null; partes: number }>(
+        `select e.dono, (select count(*) from exportacoes_arquivo a where a.exportacao_id = e.id) as partes
+           from exportacoes e where e.id = @p0`,
+        [pedida.id],
+      ).catch(() => null);
+      diga(
+        !linha?.dono && Number(linha?.partes) === 0,
+        "sem dono e sem arquivo guardado",
+        JSON.stringify(linha),
+      );
+      const erros = (await errosDesde(marca)).filter((erro) => /xporta/.test(erro.origem));
+      diga(erros.length === 0, "nada em Administração › Erros", JSON.stringify(erros));
+      await limparExportacoes();
+    },
+  },
+  {
+    nome: "duas exportações (pessoas diferentes) pedidas em A e B: geram uma depois da outra",
+    async rodar({ cookie, pagina }) {
+      await largarTela(pagina);
+      await limparExportacoes();
+      const outra = await segundaPessoa();
+      try {
+        const [primeira, segunda] = await Promise.all([
+          pedirExportacao("a", cookie, FILTRO_50_MIL),
+          pedirExportacao("b", outra.cookie, FILTRO_50_MIL),
+        ]);
+        const ids = [primeira.id, segunda.id];
+        let juntas = 0;
+        let umaEsperando = false;
+        const viuGerando = new Set<string>();
+        const fim = Date.now() + 20 * 60_000;
+        let prontas = 0;
+        while (Date.now() < fim) {
+          const linhas = await query<{ id: string; situacao: string }>(
+            `select id, situacao from exportacoes where id in (@p0, @p1)`,
+            ids,
+          );
+          const gerando = linhas.filter((uma) => uma.situacao === "GERANDO");
+          for (const uma of gerando) viuGerando.add(uma.id);
+          if (gerando.length > 1) juntas++;
+          if (gerando.length === 1 && linhas.some((uma) => uma.situacao === "NA_FILA"))
+            umaEsperando = true;
+          prontas = linhas.filter((uma) => uma.situacao === "PRONTA").length;
+          if (linhas.every((uma) => ["PRONTA", "ERRO", "CANCELADA"].includes(uma.situacao))) break;
+          // As telas das duas pessoas acompanham, cada uma num lado.
+          await Promise.all([listarExportacoes("b", cookie), listarExportacoes("a", outra.cookie)]);
+          await esperar(300);
+        }
+        diga(umaEsperando, "enquanto uma gerava, a outra esperava NA_FILA");
+        diga(juntas === 0, "nunca duas gerando ao mesmo tempo", `${juntas} amostras com duas`);
+        diga(
+          viuGerando.size === 2 && prontas === 2,
+          "as duas geraram e ficaram PRONTAS",
+          `${prontas} prontas`,
+        );
+      } finally {
+        await limparExportacoes();
+        await apagarSegundaPessoa();
+      }
+    },
+  },
+  {
+    nome: "exportação de 168 mil linhas baixada em B: a memória do processo não passa de +100 MB",
+    async rodar({ cookie, pagina }) {
+      await largarTela(pagina);
+      await limparExportacoes();
+      const total = Number(
+        (await queryOne<{ n: number }>(`select count(*) as n from conexos`))?.n ?? 0,
+      );
+      const pedida = await pedirExportacao("a", cookie, {});
+      const pronta = await esperarExportacao(
+        "a",
+        cookie,
+        pedida.id,
+        ["PRONTA", "ERRO"],
+        30 * 60_000,
+      );
+      diga(
+        pronta?.situacao === "PRONTA" && pronta.linhas === total,
+        `PRONTA com ${pronta?.linhas} linhas (${Math.round((pronta?.bytes ?? 0) / 1048576)} MB)`,
+        JSON.stringify(pronta),
+      );
+      // Contraprova de que a medida significa algo: o arquivo tem mais de uma
+      // parte (na base de desenvolvimento, 168 mil linhas dão cerca de 8 MB).
+      diga((pronta?.bytes ?? 0) > 4 * 1048576, "o arquivo passa de uma parte de 4 MB");
+      if (pronta?.situacao !== "PRONTA") return;
+      const destino = join(tmpdir(), `e2e-exportacao-${pedida.id}.xlsx`);
+      const desde = saidaDe("b").length;
+      try {
+        const baixada = await baixarExportacao("b", cookie, pedida.id, destino);
+        diga(
+          baixada.status === 200 && baixada.bytes === pronta?.bytes,
+          `B entregou ${baixada.bytes} bytes`,
+        );
+        await esperar(1000);
+        const registro = saidaDe("b")
+          .slice(desde)
+          .split("\n")
+          .find((linha) => linha.includes(`"evento":"exportacao.baixada"`));
+        const dados = registro
+          ? (JSON.parse(registro.slice(registro.indexOf("{"))) as Record<string, number>)
+          : null;
+        const subiu = dados ? dados.rssPicoMb - dados.rssInicioMb : Number.NaN;
+        diga(
+          !!dados && dados.partes === Math.ceil((pronta?.bytes ?? 0) / (4 * 1048576)),
+          `saiu do banco em ${dados?.partes} partes de 4 MB`,
+          registro ?? "",
+        );
+        diga(
+          dados !== null && subiu <= 100,
+          `memória de B durante o download: ${dados?.rssInicioMb} → pico ${dados?.rssPicoMb} MB (+${subiu} MB)`,
+          registro ?? "sem o registro exportacao.baixada na saída de B",
+        );
+        // Com 8 MB, montar o arquivo inteiro na memória também caberia em
+        // +100 MB: a prova que separa os dois é um arquivo de 100 MB plantado
+        // no banco (25 partes), baixado em B.
+        const plantada = `e2e-${Date.now().toString(36)}`;
+        const parte = Buffer.alloc(4 * 1048576, 7);
+        const dono = await queryOne<{ user_id: string }>(
+          `select user_id from exportacoes where id = @p0`,
+          [pedida.id],
+        );
+        await execute(
+          `insert into exportacoes (id, user_id, login, situacao, bytes, consulta, colunas, terminada_em)
+           values (@p0, @p1, @p2, N'PRONTA', @p3, N'{}', N'[]', sysdatetimeoffset())`,
+          [plantada, dono?.user_id, LOGIN, 25 * parte.length],
+        );
+        for (let numero = 0; numero < 25; numero++)
+          await execute(
+            `insert into exportacoes_arquivo (exportacao_id, parte, conteudo) values (@p0, @p1, @p2)`,
+            [plantada, numero, parte],
+          );
+        const desdeGrande = saidaDe("b").length;
+        const grande = await baixarExportacao("b", cookie, plantada, `${destino}.grande`);
+        await unlink(`${destino}.grande`).catch(() => {});
+        await esperar(1000);
+        const linhaGrande = saidaDe("b")
+          .slice(desdeGrande)
+          .split("\n")
+          .find((linha) => linha.includes(`"evento":"exportacao.baixada"`));
+        const medidaGrande = linhaGrande
+          ? (JSON.parse(linhaGrande.slice(linhaGrande.indexOf("{"))) as Record<string, number>)
+          : null;
+        const subiuGrande = medidaGrande
+          ? medidaGrande.rssPicoMb - medidaGrande.rssInicioMb
+          : Number.NaN;
+        diga(
+          grande.bytes === 25 * parte.length && subiuGrande <= 100,
+          `arquivo de 100 MB baixado em B: ${medidaGrande?.rssInicioMb} → pico ${medidaGrande?.rssPicoMb} MB (+${subiuGrande} MB)`,
+          `${grande.bytes} bytes; ${linhaGrande ?? "sem registro"}`,
+        );
+      } finally {
+        await unlink(destino).catch(() => {});
+        await limparExportacoes();
+      }
+    },
+  },
+];
+
 export const CASOS: Caso[] = [
   {
     nome: "trava do banco: pedida pelos dois lados ao mesmo tempo, só um executa",
@@ -1640,6 +2075,7 @@ export const CASOS: Caso[] = [
   ...CASOS_DESFAZER,
   ...CASOS_CONFERENCIA,
   ...CASOS_ZERAGEM,
+  ...CASOS_EXPORTACAO,
 ];
 
 async function principal(): Promise<void> {
@@ -1704,6 +2140,8 @@ async function principal(): Promise<void> {
     // Servidores fora: o que sobrou das cargas pode ser desfeito sem corrida.
     await limparCargas().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
     await limparConferencias().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
+    await limparExportacoes().catch((falha) => console.log(`  · limpeza falhou: ${falha}`));
+    await apagarSegundaPessoa().catch(() => {});
     await execute(`delete from managed_users where login = @p0`, [LOGIN]).catch(() => {});
     await getPool().then((pool) => pool.close());
   }

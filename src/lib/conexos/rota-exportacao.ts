@@ -2,12 +2,13 @@
  * Download da planilha de Conexos gerada no servidor (1.4.27).
  *
  * Fica FORA do roteador do framework, como a planilha de inconsistências
- * (`rota-inconsistencias.ts`): a resposta é o arquivo, lido do disco em fluxo,
- * e não um valor serializado inteiro na memória.
+ * (`rota-inconsistencias.ts`): a resposta é o arquivo, em fluxo, e não um
+ * valor serializado inteiro na memória.
+ *
+ * Desde a 1.4.36 o arquivo está no banco (`exportacoes_arquivo`, migração 057),
+ * em partes de 4 MB: qualquer máquina atende, e cada parte só é lida quando o
+ * navegador pede a seguinte.
  */
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
 import { COOKIE_SESSAO, RECUSA_TROCA_DE_SENHA, sessaoPorToken } from "@/lib/auth/sessao";
 import { lerCookie } from "@/lib/eventos/rota";
 import { CAMINHO_EXPORTACAO_CONEXOS } from "./protocolo-exportacao";
@@ -28,28 +29,31 @@ export async function responderExportacaoConexos(request: Request): Promise<Resp
     return texto(403, "Sem permissão para esta operação (requer conexos.exportar).");
 
   const { arquivoDaExportacao } = await import("./exportacao-tarefas");
-  const pronta = arquivoDaExportacao(sessao.userId, url.searchParams.get("id") ?? "");
   // A mesma resposta para "não existe", "é de outra pessoa" e "já venceu".
-  const tamanho = pronta
-    ? await stat(pronta.caminho).then(
-        (estatisticas) => estatisticas.size,
-        () => -1,
-      )
-    : -1;
-  if (!pronta || tamanho < 0)
-    return texto(404, "Esta planilha não está mais disponível. Exporte de novo.");
+  const pronta = await arquivoDaExportacao(sessao.userId, url.searchParams.get("id") ?? "");
+  if (!pronta) return texto(404, "Esta planilha não está mais disponível. Exporte de novo.");
 
-  const nome = `conexos-${new Date().toISOString().slice(0, 10)}.xlsx`;
-  pronta.marcarBaixada();
-  return new Response(
-    Readable.toWeb(createReadStream(pronta.caminho)) as ReadableStream<Uint8Array>,
+  // Puxado: a próxima parte só sai do banco quando a anterior foi entregue.
+  const partes = pronta.partes[Symbol.asyncIterator]();
+  const corpo = new ReadableStream<Uint8Array>(
     {
-      headers: {
-        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "content-length": String(tamanho),
-        "content-disposition": `attachment; filename="${nome}"`,
-        "cache-control": "no-store",
+      async pull(controle) {
+        const proxima = await partes.next();
+        if (proxima.done) controle.close();
+        else controle.enqueue(proxima.value);
+      },
+      async cancel() {
+        await partes.return?.(undefined);
       },
     },
+    { highWaterMark: 0 },
   );
+  return new Response(corpo, {
+    headers: {
+      "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "content-length": String(pronta.bytes),
+      "content-disposition": `attachment; filename="${pronta.nome}"`,
+      "cache-control": "no-store",
+    },
+  });
 }
