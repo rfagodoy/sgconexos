@@ -32,7 +32,7 @@ Esta versão faz o sistema funcionar com **dois servidores atrás do NetScaler u
 
 ### Rotinas que rodam uma vez só
 
-Backup diário, recálculo, recuperações no início e migrações passam a ser feitos por **um** servidor de cada vez: o outro espera ou pula, em vez de repetir ou atropelar.
+Backup diário, recálculo, recuperações no início e migrações passam a ser feitos por **um** servidor de cada vez: o outro não repete nem atropela. A trava do backup **não espera**: a outra máquina termina na hora, com código 0. As migrações **esperam** até 10 minutos.
 
 ### Exportações e planilha da conferência ficam no banco
 
@@ -40,8 +40,8 @@ Backup diário, recálculo, recuperações no início e migrações passam a ser
 
 **Como fica.** Os dois ficam guardados no banco e qualquer servidor entrega o arquivo.
 
-- A exportação fica disponível por **2 horas**.
-- A planilha de uma conferência parada na escolha de colunas **expira em 24 horas**.
+- A exportação fica disponível por **2 horas**. Cada pessoa mantém no máximo **2 prontas** (as mais antigas são apagadas), e só **uma geração** roda por vez nos dois servidores: as demais ficam "na fila".
+- A planilha de uma conferência parada na escolha de colunas **expira 24 horas depois de a conferência ser criada**.
 
 ### Presença e avisos em tempo real entre os servidores
 
@@ -70,7 +70,7 @@ No segundo servidor, o instalador pede (campo opcional) o valor de `SG_CHAVE_SEG
 - **Limite de login por IP agora é por IP de verdade.** Desde a 1.4.28 ele era um único balde para todos: 20 senhas erradas de qualquer pessoa bloqueavam o login de todo mundo por 15 minutos.
 - **Backup agendado: no máximo um por dia.** A tarefa agendada roda com `--agendado`. O **Executar** da tarefa no Agendador **não** faz um segundo backup no dia. O comando manual da seção 6.1 do guia de instalação **sempre** faz um backup novo.
 - **Nome do arquivo de backup ganha os segundos** (`_HHMMSS`).
-- **Conferências paradas na escolha de colunas pela 1.4.35** terminam como **ERRO** depois da atualização: envie a planilha de novo.
+- **Conferências paradas na escolha de colunas pela 1.4.35** terminam como **ERRO** quando alguém responde a escolha de colunas ou na limpeza das 24 horas: envie a planilha de novo.
 - **Exportação interrompida por um servidor que caiu termina como ERRO** (exporte de novo). Ela não volta para a fila.
 - **Download de planilhas deixa de ser comprimido (gzip):** o xlsx já é comprimido, e comprimir de novo só gastava processador.
 - **Administração › Erros** tem a coluna Servidor.
@@ -87,6 +87,10 @@ O passo a passo está no **Anexo F** do guia de instalação (`docs/instalacao-p
 - [ ] **`SG_PROXIES_CONFIAVEIS`** com o IP (ou os IPs) do NetScaler, nas **duas** máquinas, **haja ou não** nginx/IIS local na frente.
 - [ ] **Equipe de rede confirma** que o NetScaler **acrescenta** o endereço do usuário ao `X-Forwarded-For` (não o troca nem usa um cabeçalho próprio).
 - [ ] A linha `login.ip_parece_proxy` no log indica configuração errada, mas **a ausência dela não prova que está certo**: a confirmação da equipe de rede é a verificação de verdade.
+- [ ] Ao instalar a máquina 2, responda **"Não"** à troca da senha do `sgconexos_app` (veja a introdução do Anexo F), ou a máquina 1 perde o acesso ao banco.
+- [ ] Mantenha a tarefa **SGConexos\Backup diario** nas **duas** máquinas.
+- [ ] Guarde uma cópia de `SG_CHAVE_SEGREDOS` junto com os backups do banco.
+- [ ] `SG_PRAZO_DONO_MS` é só para testes: **nunca** defina em produção.
 - [ ] **Ordem da atualização:** pare os **dois** serviços, atualize a máquina 1, atualize a máquina 2, e só então inicie os dois. Uma máquina na versão antiga com o banco já migrado pode gravar no formato velho.
 
 ---
@@ -122,7 +126,7 @@ Se a instalação atual for anterior à 1.4.35, leia também as notas das versõ
 - [ ] Login com a conta da empresa funciona, caindo em qualquer dos dois servidores.
 - [ ] Em Administração › Erros, a coluna Servidor mostra o nome de cada máquina e não há `login.ip_parece_proxy`.
 - [ ] Uma exportação pedida num servidor baixa normalmente, mesmo que o download caia no outro.
-- [ ] Depois de uma importação, o backup do dia aparece uma vez só.
+- [ ] Na manhã seguinte, só uma das duas máquinas fez o backup diário (o log `backup-AAAA-MM.log` da outra traz `backup.ja_feito_hoje` ou `backup.em_andamento`, sem erro em Administração › Erros).
 
 ---
 
@@ -136,5 +140,7 @@ Se a instalação atual for anterior à 1.4.35, leia também as notas das versõ
 
 ## Verificação feita antes da entrega
 
-- Os testes automatizados, o lint, a verificação de tipos e as checagens do pacote, das variáveis de ambiente e da versão foram aprovados (resultado na ata da entrega).
+- Rodaram: a suíte de testes automatizados (567 testes), o lint, a verificação de tipos e as checagens `check:pacote`, `check:env` e `check:versao`.
+- Os casos de teste de tela com dois servidores rodaram tarefa a tarefa durante o desenvolvimento.
+- **Ainda pendentes antes da entrega:** o roteiro completo com dois servidores, `verificar-conferencia-e2e` e `verificar-zerar-carga`. Esta seção será atualizada depois de rodá-los.
 - A atualização com dois processos é exercitada na homologação (QAS) antes da produção; este é o teste que vale.
