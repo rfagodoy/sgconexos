@@ -66,9 +66,15 @@ function intervaloDoPulso(): number {
  * O dono da MESMA máquina com outro processo não conta como vivo: é o processo
  * antigo desta máquina, que morreu e o serviço reiniciou. A tarefa é retomada
  * na hora, como antes da 1.4.36, sem esperar os 35 minutos.
+ *
+ * `vivo_ate is not null` explícito (1.4.36): com `dono` preenchido e
+ * `vivo_ate` nulo (estado que nenhum caminho grava, mas uma linha mexida à mão
+ * pode ter), a comparação daria UNKNOWN, e o `not (…)` de quem procura as
+ * abandonadas também — a linha nunca seria recuperada. Assim o fragmento é
+ * FALSO (sem dono vivo) e o `not (…)`, VERDADEIRO.
  */
 export function sqlDonoVivo(pEu: string, pNome: string): string {
-  return `(dono is not null and vivo_ate > sysdatetimeoffset() and (dono = ${pEu} or dono not like ${pNome} + N':%'))`;
+  return `(dono is not null and vivo_ate is not null and vivo_ate > sysdatetimeoffset() and (dono = ${pEu} or dono not like ${pNome} + N':%'))`;
 }
 
 /**

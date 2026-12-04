@@ -21,6 +21,10 @@
  *
  * Só mexe no que tem mais de um minuto, pelo relógio do banco (desde a 1.4.1;
  * mantido por cautela com registros de antes da 1.4.36, que nascem sem dono).
+ *
+ * (1.4.36) A mesma passada expira a conferência parada em COLUNAS há mais de
+ * 24 horas (`expirarColunas`): a planilha guardada no banco não fica lá para
+ * sempre esperando alguém escolher as colunas.
  */
 import { execute, query } from "@/db/client";
 import { instancia, nomeInstancia } from "@/lib/instancia";
@@ -51,7 +55,8 @@ export function recuperarInterrompidas(): void {
   });
 }
 
-async function recuperar(): Promise<void> {
+/** Uma passada da recuperação (exportada para os testes e o roteiro e2e). */
+export async function recuperar(): Promise<void> {
   const eu = [instancia(), nomeInstancia()];
   const recuperadas: string[] = [];
   const conferencias = await query<{ id: string }>(
@@ -104,11 +109,60 @@ async function recuperar(): Promise<void> {
     )
       cargasRecuperadas.push(carga.id);
 
-  if (recuperadas.length || cargasRecuperadas.length) {
+  const expiradas = await expirarColunas(eu);
+
+  if (recuperadas.length || cargasRecuperadas.length || expiradas.length) {
     const { registrar } = await import("@/lib/log");
     registrar("aviso", "conferencia.interrompidas_recuperadas", {
       conferencias: recuperadas,
       cargas: cargasRecuperadas,
+      expiradas_em_colunas: expiradas,
     });
   }
+}
+
+/** Quanto uma conferência parada em COLUNAS espera alguém escolher as colunas. */
+const HORAS_EM_COLUNAS = 24;
+
+export const MSG_COLUNAS_EXPIRADA =
+  "Expirou: ninguém escolheu as colunas em 24 horas. Envie a planilha de novo.";
+
+/**
+ * Conferências paradas em COLUNAS há mais de 24 h (1.4.36). Parada em COLUNAS
+ * a conferência não tem dono (a posse é devolvida) e a planilha continua no
+ * banco (`conferencias_arquivo`), esperando o usuário apontar a coluna. Se
+ * ninguém responde, ela ficaria lá para sempre: aqui vira ERRO e a planilha
+ * (e a área temporária, se houver) é apagada. A gravação repete a condição,
+ * numa instrução só, como a recuperação acima: quem responder as colunas
+ * entre a consulta e a gravação (status muda, ou toma a posse) ganha.
+ */
+async function expirarColunas(eu: string[]): Promise<string[]> {
+  const velhas = await query<{ id: string }>(
+    `select id from conferencias
+      where status = 'COLUNAS'
+        and criado_em < dateadd(hour, -${HORAS_EM_COLUNAS}, sysdatetimeoffset())
+        and not ${sqlDonoVivo("@p0", "@p1")}`,
+    eu,
+  );
+  const expiradas: string[] = [];
+  for (const conferencia of velhas) {
+    const marcou = await execute(
+      `update conferencias
+          set status = 'ERRO', mensagem = @p1, andamento = null, concluida_em = sysdatetimeoffset(),
+              dono = null, vivo_ate = null
+        where id = @p0 and status = 'COLUNAS'
+          and criado_em < dateadd(hour, -${HORAS_EM_COLUNAS}, sysdatetimeoffset())
+          and not ${sqlDonoVivo("@p2", "@p3")}`,
+      [conferencia.id, MSG_COLUNAS_EXPIRADA, ...eu],
+    );
+    if (!marcou) continue;
+    expiradas.push(conferencia.id);
+    while (
+      (await execute(`delete top (20000) from conferencias_sp where conferencia_id = @p0`, [
+        conferencia.id,
+      ])) > 0
+    );
+    await execute(`delete from conferencias_arquivo where conferencia_id = @p0`, [conferencia.id]);
+  }
+  return expiradas;
 }

@@ -154,4 +154,12 @@ describe("sqlDonoVivo", () => {
     expect(fragmento).toContain("not like @p1 + N':%'");
     expect(fragmento).toContain("dono = @p0");
   });
+  it("dono preenchido com vivo_ate nulo: não é vivo (o not (…) fica VERDADEIRO)", () => {
+    // Com `vivo_ate` nulo, `vivo_ate > …` é UNKNOWN; só o `is not null`
+    // explícito, num AND, torna o fragmento inteiro FALSO.
+    const fragmento = sqlDonoVivo("@p0", "@p1");
+    expect(fragmento).toMatch(
+      /dono is not null and vivo_ate is not null and vivo_ate > sysdatetimeoffset\(\)/,
+    );
+  });
 });
