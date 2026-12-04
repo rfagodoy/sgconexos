@@ -1358,10 +1358,13 @@ const CASOS_CONFERENCIA: Caso[] = [
   },
   {
     nome: "B sobe durante conferência de A: conferencias_sp intacta e resultado igual ao de uma máquina",
-    async rodar({ cookie }) {
+    async rodar({ cookie, pagina }) {
       const { normal } = await planilhasSharepoint();
       // B sobe ANTES (leva segundos) e não recebe requisição nenhuma até a
-      // hora: a primeira requisição é a que dispara a recuperação dele.
+      // hora: a primeira requisição é a que dispara a recuperação dele. A tela
+      // aberta em B (desde a verificação da sessão) sai antes: ao ver B
+      // voltar, ela reconectaria e dispararia a recuperação cedo demais.
+      await largarTela(pagina);
       await resubir("b");
       const envio = await enviarConferencia("a", cookie, normal);
       diga(envio.status === 200 && !!envio.id, "A aceitou a conferência", envio.corpo);
@@ -1386,10 +1389,25 @@ const CASOS_CONFERENCIA: Caso[] = [
         "envelhecida, a conferência ainda roda em A, com a área temporária enchendo",
         JSON.stringify({ status: antes?.status, sp: antes?.sp, idade: antes?.idade_ms }),
       );
+      // Contraprova: uma conferência de dono MORTO (processo 0 de A, prazo
+      // vencido há tempo, criada há 2 h), com área temporária. A mesma
+      // passada da recuperação de B tem de recuperá-la — senão os "não
+      // tocou" abaixo poderiam passar por B simplesmente não ter rodado.
+      const morta = `conf-e2e-morta-${Date.now().toString(36)}`;
+      await execute(
+        `insert into conferencias (id, usuario, alcance, status, andamento, criado_em, dono, vivo_ate)
+         values (@p0, @p1, 'BASE', 'COMPARANDO', '{"fase":"Comparando os valores"}',
+                 dateadd(hour, -2, sysdatetimeoffset()), 'no-a:0:morto0',
+                 dateadd(hour, -1, sysdatetimeoffset()));
+         insert into conferencias_sp (conferencia_id, ordem, conexo_id, valores)
+         values (@p0, 1, '1', '{}'), (@p0, 2, '2', '{}')`,
+        [morta, LOGIN],
+      );
       const desdeB = saidaDe("b").length;
       await chamarFuncao("b", cookie, "listarConferencias", undefined, "GET");
-      // A recuperação roda em segundo plano em B: 3 s bastam para ela agir.
-      await esperar(3000);
+      // A recuperação roda em segundo plano em B (que acabou de subir e ainda
+      // carrega os módulos): espera a passada dela chegar à de dono morto.
+      await esperarQue(async () => (await lerConferencia(morta))?.status === "ERRO", 20_000);
       const depois = await lerConferencia(id);
       diga(
         !!depois && depois.status !== "ERRO",
@@ -1402,10 +1420,18 @@ const CASOS_CONFERENCIA: Caso[] = [
         "conferencias_sp intacta",
         `antes ${antes?.sp}, depois ${depois?.sp} (${depois?.status})`,
       );
+      const controle = await lerConferencia(morta);
       diga(
-        !saidaDe("b").slice(desdeB).includes("conferencia.interrompidas_recuperadas"),
-        "B não recuperou (nem tocou) a conferência de A",
+        controle?.status === "ERRO" && Number(controle.sp) === 0,
+        "a mesma passada de B recuperou a de dono morto (ERRO, área temporária apagada)",
+        JSON.stringify({ status: controle?.status, sp: controle?.sp }),
       );
+      const logB = saidaDe("b").slice(desdeB);
+      diga(
+        logB.includes("conferencia.interrompidas_recuperadas") && logB.includes(morta),
+        "quem a recuperou foi B (está no log de B)",
+      );
+      diga(!logB.includes(id), "B não recuperou (nem tocou) a conferência de A");
       const fim = await esperarConferencia(id);
       diga(fim?.status === "PRONTA", "a conferência terminou PRONTA", JSON.stringify(fim?.status));
       const resultado = await resultadoDe(id);

@@ -199,16 +199,38 @@ export const responderColunas = createServerFn({ method: "POST" })
     // cliques (ou das duas máquinas), um retoma e o outro recebe `false`. A
     // execução que parou em COLUNAS já devolveu a posse; enquanto não devolve,
     // a conferência ainda é dela. A planilha está no banco: qualquer máquina
-    // retoma.
+    // retoma. Retomar é voltar a LENDO: vale o "uma por vez" do envio, com a
+    // mesma trava (`updlock, holdlock`, só durante esta instrução).
     const { sqlDonoVivo, sqlTomarPosse } = await import("@/lib/trava-com-dono");
     // Lido ANTES do update: a desistência local conta daqui (`iniciarPulso`).
     const tomadaEm = Date.now();
+    const [eu, maquina] = await euENome();
     const retomou = await execute(
       `update conferencias set status = 'LENDO', colunas = @p1, ${sqlTomarPosse("@p2")}
-        where id = @p0 and status = 'COLUNAS' and not ${sqlDonoVivo("@p2", "@p3")}`,
-      [data.id, JSON.stringify({ ...colunas, ignorados, respondido: true }), ...(await euENome())],
+        where id = @p0 and status = 'COLUNAS' and not ${sqlDonoVivo("@p2", "@p3")}
+          and not exists (
+            select 1 from conferencias o with (updlock, holdlock)
+             where o.status in ('LENDO', 'COMPARANDO') and o.id <> @p0
+               -- dono e vivo_ate sem prefixo aqui são os de o (o escopo mais interno).
+               and ${sqlDonoVivo("@p2", "@p3")})`,
+      [data.id, JSON.stringify({ ...colunas, ignorados, respondido: true }), eu, maquina],
     );
-    if (!retomou) return { ok: false };
+    if (!retomou) {
+      // Recusada pelo "uma por vez": a mesma recusa do envio (409).
+      const outra = await queryOne<{ usuario_nome: string | null }>(
+        `select top 1 coalesce(usuario_nome, usuario) as usuario_nome from conferencias
+          where status in ('LENDO', 'COMPARANDO') and id <> @p0 and ${sqlDonoVivo("@p1", "@p2")}`,
+        [data.id, eu, maquina],
+      );
+      if (outra) {
+        const { recusar } = await import("@/lib/admin/entrada");
+        recusar(
+          409,
+          `Já há uma conferência em andamento (${outra.usuario_nome ?? "outro usuário"}). Aguarde ela terminar.`,
+        );
+      }
+      return { ok: false };
+    }
     const { executarConferencia } = await import("./execucao");
     void executarConferencia(data.id, tomadaEm);
     return { ok: true };

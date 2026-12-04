@@ -44,7 +44,7 @@ export async function responderConferencia(request: Request): Promise<Response |
   if (sessao.mustChangePassword) return texto(403, RECUSA_TROCA_DE_SENHA);
   if (!sessao.permissoes.has(PERMISSAO))
     return texto(403, "Sem permissão para esta operação (requer conferir com o SharePoint).");
-  const { getPool, queryOne, sql } = await import("@/db/client");
+  const { execute, queryOne } = await import("@/db/client");
 
   if (url.pathname === CAMINHO_ENVIO_CONFERENCIA) {
     if (request.method !== "POST") return texto(405, "Método não permitido.");
@@ -98,48 +98,48 @@ export async function responderConferencia(request: Request): Promise<Response |
       if (grande) return texto(grande.status, grande.mensagem);
       const id = `conf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
       // (1.4.36) Numa instrução só: confere de novo o "uma por vez" (a outra
-      // máquina pode ter começado uma depois da conferência acima), cria a
+      // máquina pode ter começado uma depois da conferência acima) e cria a
       // conferência já com a posse deste processo — sem dono, a outra máquina
-      // a mostraria como interrompida até o pulso começar — e guarda a
-      // planilha. `updlock, holdlock` faz o segundo pedido simultâneo esperar
-      // este terminar, e então ver a conferência nova.
+      // a mostraria como interrompida até o pulso começar. `updlock,
+      // holdlock` faz o segundo pedido simultâneo esperar esta instrução, e
+      // então ver a conferência nova; a trava dura só esta instrução.
       // Lido ANTES do insert: a desistência local conta daqui (`iniciarPulso`).
       const tomadaEm = Date.now();
-      const pool = await getPool();
-      const criou = await pool
-        .request()
-        .input("id", sql.NVarChar(40), id)
-        .input("usuario", sql.NVarChar(150), sessao.login)
-        .input("usuarioNome", sql.NVarChar(200), sessao.nome || sessao.login)
-        .input("nome", sql.NVarChar(400), nome.slice(0, 400))
-        .input("tamanho", sql.BigInt, bytes.length)
-        .input("hash", sql.NVarChar(64), createHash("sha256").update(bytes).digest("hex"))
-        .input("alcance", sql.NVarChar(10), importId ? "CARGA" : "BASE")
-        .input("importId", sql.NVarChar(40), importId)
-        .input("conteudo", sql.VarBinary(sql.MAX), bytes)
-        .input("nomeArquivo", sql.NVarChar(260), nome.slice(0, 260))
-        .input("eu", sql.NVarChar(80), instancia())
-        .input("maquina", sql.NVarChar(80), nomeInstancia())
-        .query<{ n: number }>(
-          `set xact_abort on;
-           begin transaction;
-           insert into conferencias
-             (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id,
-              status, dono, vivo_ate)
-           select @id, @usuario, @usuarioNome, @nome, @tamanho, @hash, @alcance, @importId,
-                  'LENDO', @eu, dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset())
-            where not exists (
-              select 1 from conferencias with (updlock, holdlock)
-               where status in ('LENDO', 'COMPARANDO') and ${sqlDonoVivo("@eu", "@maquina")});
-           declare @n int = @@rowcount;
-           if @n = 1
-             insert into conferencias_arquivo (conferencia_id, conteudo, nome)
-             values (@id, @conteudo, @nomeArquivo);
-           commit;
-           select @n as n;`,
+      const criou = await execute(
+        `insert into conferencias
+           (id, usuario, usuario_nome, arquivo_nome, arquivo_tamanho, arquivo_hash, alcance, import_id,
+            status, dono, vivo_ate)
+         select @p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7,
+                'LENDO', @p8, dateadd(millisecond, ${prazoMs()}, sysdatetimeoffset())
+          where not exists (
+            select 1 from conferencias with (updlock, holdlock)
+             where status in ('LENDO', 'COMPARANDO') and ${sqlDonoVivo("@p8", "@p9")})`,
+        [
+          id,
+          sessao.login,
+          sessao.nome || sessao.login,
+          nome.slice(0, 400),
+          bytes.length,
+          createHash("sha256").update(bytes).digest("hex"),
+          importId ? "CARGA" : "BASE",
+          importId,
+          instancia(),
+          nomeInstancia(),
+        ],
+      );
+      if (!criou) return recusaUmaPorVez((await outraEmAndamento())?.usuario_nome);
+      // A planilha, à parte e fora da trava acima (dezenas de MB). Se não
+      // entrar, a conferência recém-criada sai junto: nada fica "em andamento"
+      // sem arquivo.
+      try {
+        await execute(
+          `insert into conferencias_arquivo (conferencia_id, conteudo, nome) values (@p0, @p1, @p2)`,
+          [id, bytes, nome.slice(0, 260)],
         );
-      if (!Number(criou.recordset[0]?.n))
-        return recusaUmaPorVez((await outraEmAndamento())?.usuario_nome);
+      } catch (erro) {
+        await execute(`delete from conferencias where id = @p0`, [id]).catch(() => {});
+        throw erro;
+      }
       const { executarConferencia } = await import("./execucao");
       void executarConferencia(id, tomadaEm);
       return new Response(JSON.stringify({ id }), {
