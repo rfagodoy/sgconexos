@@ -474,15 +474,17 @@ export async function listarExportacoes(userId: string): Promise<ExportacaoDeCon
  * ou em outra máquina — vê em até 5 s e para.
  */
 export async function cancelarExportacao(userId: string, id: string): Promise<void> {
-  await execute(
+  const alteradas = await execute(
     `update exportacoes set situacao = N'CANCELADA', terminada_em = sysdatetimeoffset()
       where id = @p0 and user_id = @p1 and situacao = N'NA_FILA';
      update exportacoes set situacao = N'CANCELANDO'
       where id = @p0 and user_id = @p1 and situacao = N'GERANDO';`,
     [id, userId],
   );
-  // Gerando aqui: não precisa esperar a conferência.
-  estado.cancelar.get(id)?.abort();
+  // Gerando aqui: não precisa esperar a conferência. Só se a exportação é de
+  // quem pediu (algum `update` acima, com `user_id`, a alterou): o id sozinho
+  // não basta para parar a geração de outra pessoa.
+  if (alteradas > 0) estado.cancelar.get(id)?.abort();
 }
 
 /**
@@ -511,12 +513,22 @@ export async function arquivoDaExportacao(
     const rssInicioMb = mb();
     let rssPicoMb = rssInicioMb;
     let numero = 0;
-    for (; ; numero++) {
+    let entregues = 0;
+    for (; entregues < bytes; numero++) {
       const parte = await queryOne<{ conteudo: Buffer }>(
         `select conteudo from exportacoes_arquivo where exportacao_id = @p0 and parte = @p1`,
         [id, numero],
       );
-      if (!parte) break;
+      // Parte que sumiu no meio (a faxina, por exemplo): o download falha às
+      // claras — a resposta é derrubada, em vez de terminar curta em silêncio.
+      if (!parte) {
+        const erro = new Error(
+          `A exportação ${id} acabou na parte ${numero}: ${entregues} de ${bytes} bytes entregues.`,
+        );
+        registrarAviso("exportacao.download-incompleto", erro, { id });
+        throw erro;
+      }
+      entregues += parte.conteudo.length;
       rssPicoMb = Math.max(rssPicoMb, mb());
       yield parte.conteudo;
     }

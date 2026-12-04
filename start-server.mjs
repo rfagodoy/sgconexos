@@ -498,6 +498,11 @@ const servidorHttp = http
       // subia +140 MB de memória num arquivo de 100 MB. O `pipe` respeita o
       // ritmo de quem baixa: a próxima parte só é lida quando a anterior saiu.
       if (/^attachment/i.test(response.headers.get("content-disposition") || "") && response.body) {
+        // Quem pediu já desistiu: nada de ler o arquivo do banco para ninguém.
+        if (res.destroyed) {
+          await response.body.cancel().catch(() => {});
+          return;
+        }
         const tamanho = response.headers.get("content-length");
         if (tamanho) res.setHeader("Content-Length", tamanho);
         if (encodingDoSsr) res.setHeader("Content-Encoding", encodingDoSsr);

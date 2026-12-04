@@ -1904,6 +1904,62 @@ const CASOS_EXPORTACAO: Caso[] = [
     },
   },
   {
+    nome: "cancelar com o id de outra pessoa: a exportação continua e fica PRONTA",
+    async rodar({ cookie, pagina }) {
+      await largarTela(pagina);
+      await limparExportacoes();
+      const outra = await segundaPessoa();
+      try {
+        const pedida = await pedirExportacao("a", cookie, {});
+        const gerando = await esperarQue(async () => {
+          const linha = await queryOne<{ situacao: string; dono: string | null }>(
+            `select situacao, dono from exportacoes where id = @p0`,
+            [pedida.id],
+          );
+          return linha?.situacao === "GERANDO" && !!linha.dono?.startsWith(`${LADOS.a.nome}:`);
+        }, 60_000);
+        diga(gerando, "A está gerando");
+        // Em A, a mesma máquina que gera: o atalho local também não pode parar.
+        const [emA, emB] = await Promise.all([
+          chamarFuncao("a", outra.cookie, "cancelarExportacaoConexos", { id: pedida.id }),
+          chamarFuncao("b", outra.cookie, "cancelarExportacaoConexos", { id: pedida.id }),
+        ]);
+        diga(emA.status === 200 && emB.status === 200, "os pedidos de cancelar respondem");
+        await esperar(15_000);
+        const depois = await queryOne<{ situacao: string }>(
+          `select situacao from exportacoes where id = @p0`,
+          [pedida.id],
+        );
+        diga(
+          depois?.situacao === "GERANDO" || depois?.situacao === "PRONTA",
+          `15 s depois continua ${depois?.situacao}`,
+        );
+        const pronta = await esperarExportacao(
+          "a",
+          cookie,
+          pedida.id,
+          ["PRONTA", "ERRO", "CANCELADA"],
+          15 * 60_000,
+        );
+        diga(pronta?.situacao === "PRONTA", "e termina PRONTA", JSON.stringify(pronta));
+        // Contraprova: a dona cancela de verdade (a chamada funciona).
+        const pedida2 = await pedirExportacao("a", cookie, {});
+        await chamarFuncao("b", cookie, "cancelarExportacaoConexos", { id: pedida2.id });
+        const cancelada = await esperarExportacao(
+          "a",
+          cookie,
+          pedida2.id,
+          ["CANCELADA", "PRONTA", "ERRO"],
+          120_000,
+        );
+        diga(cancelada?.situacao === "CANCELADA", "a própria pessoa cancela: CANCELADA");
+      } finally {
+        await limparExportacoes();
+        await apagarSegundaPessoa();
+      }
+    },
+  },
+  {
     nome: "duas exportações (pessoas diferentes) pedidas em A e B: geram uma depois da outra",
     async rodar({ cookie, pagina }) {
       await largarTela(pagina);
