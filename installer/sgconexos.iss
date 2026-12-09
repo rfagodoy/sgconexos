@@ -18,7 +18,7 @@
 
 #define AppName "SGConexos"
 #define AppNomeLongo "Sistema de Gestao de Conexos"
-#define AppVersion "1.4.37"
+#define AppVersion "1.4.38"
 #define AppPublisher "Record"
 #define ServiceName "SGConexos"
 
