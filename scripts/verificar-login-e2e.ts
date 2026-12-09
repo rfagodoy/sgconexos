@@ -1,5 +1,7 @@
 /**
- * Regras de entrada: login por e-mail e o bloqueio local quando o SSO está ligado.
+ * Regras de entrada: login por e-mail, o bloqueio local quando o SSO está ligado
+ * e — desde a 1.4.37 — que a entrada pela conta da empresa não cai na troca de
+ * senha obrigatória.
  *
  *   npx tsx --env-file=.env scripts/verificar-login-e2e.ts [baseUrl]
  *
@@ -14,9 +16,14 @@
 import { chromium, type Page } from "playwright";
 import { query, execute, getPool } from "../src/db/client";
 import { LOGIN_EMERGENCIA } from "../src/lib/auth/sso-config";
+import { gravarEntradaSso } from "../src/lib/admin/entrada-sso";
+import { executorDireto } from "../src/lib/historico/registrar";
+import { hashDoToken } from "../src/lib/auth/sessao";
 
 const BASE = process.argv[2] ?? "http://localhost:3100";
 const COMUM = "e2e-comum";
+/** Cadastrado pela tela, entra pela conta da empresa (1.4.37). */
+const PELO_AD = "e2e-pelo-ad@exemplo.com";
 const EMAIL = "e2e.comum@exemplo.com";
 const SENHA = "Login!2026#e2e";
 
@@ -26,7 +33,7 @@ const diga = (ok: boolean, txt: string, det = "") => {
   if (!ok) falhas++;
 };
 
-async function criar(login: string, email: string) {
+async function criar(login: string, email: string, trocarSenha = false) {
   const bcrypt = await import("bcryptjs");
   const { nanoid } = await import("nanoid");
   const hash = await bcrypt.hash(SENHA, 12);
@@ -36,9 +43,34 @@ async function criar(login: string, email: string) {
   await execute(`delete from managed_users where login = @p0`, [login]);
   await execute(
     `insert into managed_users (id, name, email, login, password_hash, profile_id, active, ad_sync, must_change_password, created_at, updated_at)
-     values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, 0, @p6, @p6)`,
-    [nanoid(), "E2E " + login, email, login, hash, perfil.id, new Date()],
+     values (@p0, @p1, @p2, @p3, @p4, @p5, 1, 0, @p7, @p6, @p6)`,
+    [nanoid(), "E2E " + login, email, login, hash, perfil.id, new Date(), trocarSenha],
   );
+}
+
+/**
+ * Abre a aplicação com uma sessão posta direto no banco, como `criarSessao`
+ * faz depois do provedor, e diz para onde a tela mandou a pessoa.
+ */
+async function abrirComSessao(page: Page, userId: string): Promise<string> {
+  const { randomBytes } = await import("node:crypto");
+  const token = randomBytes(64).toString("base64url");
+  await execute(
+    `insert into sessions (token, user_id, expira_em)
+     values (@p0, @p1, dateadd(hour, 1, sysdatetimeoffset()))`,
+    [hashDoToken(token), userId],
+  );
+  const ctx = page.context();
+  await ctx.clearCookies();
+  await ctx.addCookies([{ name: "sg_sessao", value: token, url: BASE }]);
+  await page.goto(`${BASE}/`, { waitUntil: "load", timeout: 120_000 });
+  // A tela decide o destino depois de ler a sessão (`meAction`).
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(1000);
+    const caminho = new URL(page.url()).pathname;
+    if (caminho !== "/" || (await page.locator("nav, aside").count()) > 0) break;
+  }
+  return new URL(page.url()).pathname;
 }
 
 /** Tenta entrar e diz se criou sessão; devolve também a mensagem de erro da tela. */
@@ -138,6 +170,45 @@ try {
     (await tentar(page, LOGIN_EMERGENCIA)).entrou,
     `"${LOGIN_EMERGENCIA}" continua entrando sem o AD (saída de emergência)`,
   );
+
+  // ── Entrada pela conta da empresa não pede troca de senha (1.4.37) ─────────
+  // O provedor de verdade não existe aqui; o que vem depois dele, sim: o MESMO
+  // UPDATE de `concluirLoginSso` (`gravarEntradaSso`) e a sessão.
+  // O cadastro nasce como `createUserAction` o grava: troca obrigatória.
+  await criar(PELO_AD, PELO_AD, true);
+  const [pelo] = await query<{ id: string; perfil: string }>(
+    `select id, profile_id as perfil from managed_users where login = @p0`,
+    [PELO_AD],
+  );
+  // Controle: sem a entrada pelo provedor, a mesma sessão cai na troca de
+  // senha — é o defeito, e prova que o teste o enxerga.
+  const antes = await abrirComSessao(page, pelo.id);
+  diga(
+    antes === "/change-password",
+    "controle: cadastro novo, sem a entrada pelo provedor, vai para a troca de senha",
+    antes,
+  );
+  await gravarEntradaSso(executorDireto, {
+    id: pelo.id,
+    perfilId: pelo.perfil,
+    nome: "E2E Pelo AD",
+    email: PELO_AD,
+  });
+  const [gravado] = await query<{ troca: boolean; ad: boolean }>(
+    `select must_change_password as troca, ad_sync as ad from managed_users where id = @p0`,
+    [pelo.id],
+  );
+  diga(
+    gravado?.troca === false && gravado?.ad === true,
+    "a entrada pelo provedor grava must_change_password = 0 (e ad_sync = 1)",
+    JSON.stringify(gravado),
+  );
+  const depois = await abrirComSessao(page, pelo.id);
+  diga(
+    depois !== "/change-password" && depois !== "/login",
+    "depois da entrada pelo provedor, a pessoa entra direto, sem trocar senha",
+    depois,
+  );
 } finally {
   await browser.close();
   await execute(`delete from user_preferences where id = @p0`, [SSO_ID]).catch(() => {});
@@ -146,7 +217,8 @@ try {
       `insert into user_preferences (id, user_id, [key], value, updated_at) values (@p0, 'system', 'sso', @p1, @p2)`,
       [SSO_ID, ssoAntes, new Date()],
     ).catch(() => {});
-  await execute(`delete from managed_users where login = @p0`, [COMUM]).catch(() => {});
+  for (const login of [COMUM, PELO_AD])
+    await execute(`delete from managed_users where login = @p0`, [login]).catch(() => {});
   if (adminCriado)
     await execute(`delete from managed_users where login = @p0`, [LOGIN_EMERGENCIA]).catch(
       () => {},
