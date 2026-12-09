@@ -766,7 +766,8 @@ export const updateUserAction = createServerFn({ method: "POST" })
     // cadastro até a próxima entrada, e o administrador cujo acesso vem do
     // grupo não conseguia salvar o próprio cadastro.
     const perfilEmVigor = data.profileId !== atual.perfilBaseId ? data.profileId : atual.profileId;
-    if (data.login !== atual.login.toLowerCase()) {
+    const trocouLogin = data.login !== atual.login.toLowerCase();
+    if (trocouLogin) {
       // Os caracteres só valem para o login que MUDA (1.4.31): um login antigo
       // com espaço continua editável enquanto não for trocado.
       if (!loginTemCaracteresPermitidos(data.login))
@@ -844,13 +845,19 @@ export const updateUserAction = createServerFn({ method: "POST" })
         { perfilId: atual.profileId, perfilBaseId: atual.perfilBaseId },
       );
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
+      if (trocouLogin) await levarPreferenciasParaONovoLogin(tx, atual.login, data.login);
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });
 
     // Desativar a conta, trocar o perfil ou a senha tem de valer AGORA. Sem
     // isto, quem já estava logado seguiria com a autorização antiga até a sessão
     // vencer — que é justamente o que a tabela de sessões existe para evitar.
-    if (!data.active || data.newPassword) await revogarSessoesDoUsuario(data.id);
+    //
+    // Login trocado (1.4.37) também encerra a sessão — menos a do próprio
+    // autor, que continua trabalhando: a pessoa entra de novo já com o login
+    // novo, e não fica uma tela aberta mostrando o antigo.
+    if (!data.active || data.newPassword || (trocouLogin && data.id !== sessao.userId))
+      await revogarSessoesDoUsuario(data.id);
 
     // Trocar alguém de PERFIL muda as permissões sem derrubar a sessão — e é por
     // isso que precisa do aviso. Os outros dois casos acima já revogam a sessão,
@@ -875,9 +882,95 @@ export const updateUserAction = createServerFn({ method: "POST" })
     return toUser(rows[0]);
   });
 
-// Não existe ação de EXCLUIR usuário (1.2.2): o usuário é inativado, com
-// motivo, e o cadastro e o histórico dele ficam. A ação saiu do servidor, e não
-// só o botão da tela, para que nenhuma chamada consiga apagar.
+/**
+ * As preferências da pessoa acompanham o login novo (1.4.37).
+ *
+ * `user_preferences` é gravada pelo LOGIN (`user_id` = login, `id` =
+ * "login:chave"; ver `preferences/actions.ts`). Sem isto, trocar o login
+ * deixava para trás as colunas, larguras e visões que a pessoa montou.
+ *
+ * O que fica com o login ANTIGO é rastro, e não muda: Auditoria, cargas,
+ * conferências, histórico — guardam quem fez com o nome daquela época.
+ *
+ * Antes de mover, apaga o que tenha sobrado com o login novo: ele está livre
+ * (`exigirLoginLivre`), então qualquer linha ali é de um cadastro que já não
+ * existe, e misturá-la às preferências desta pessoa seria pior.
+ */
+async function levarPreferenciasParaONovoLogin(
+  tx: ExecutorHistorico,
+  loginAntigo: string,
+  loginNovo: string,
+): Promise<void> {
+  await tx.execute(`DELETE FROM user_preferences WHERE user_id = @p0`, [loginNovo]);
+  await tx.execute(
+    `UPDATE user_preferences
+        SET user_id = @p1, id = @p1 + N':' + [key]
+      WHERE user_id = @p0`,
+    [loginAntigo, loginNovo],
+  );
+}
+
+/**
+ * Exclui um usuário que NUNCA foi usado (1.4.37).
+ *
+ * Desde a 1.2.2 o usuário não era excluído, só inativado com motivo: o
+ * cadastro e o rastro dele ficam. Continua assim para quem já usou o sistema.
+ * A exclusão volta só para o cadastro feito por engano — login digitado
+ * errado, pessoa que não chegou a entrar —, que não tem rastro nenhum a
+ * preservar e ficava para sempre na lista.
+ *
+ * "Nunca usado" é conferido no servidor, na transação e com a linha travada
+ * (ver `motivosDeUsoDoUsuario`): nunca entrou (`ultimo_login_em`, migração
+ * 060) e nenhum registro do sistema aponta para ele. Qualquer um deles recusa,
+ * com o motivo, e indica a inativação.
+ *
+ * A exclusão entra no histórico de alterações (1.4.30) como "exclusão", com a
+ * fotografia do cadastro, na mesma transação.
+ */
+export const excluirUsuarioAction = createServerFn({ method: "POST" })
+  .validator(validar(z.object({ id: z.string().min(1).max(150) })))
+  .handler(async ({ data }): Promise<{ excluido: true }> => {
+    const sessao = await exigirPermissao("administracao.acessar");
+    const { queryOne } = await import("@/db/client");
+    const { LOGIN_EMERGENCIA } = await import("@/lib/auth/sso-config");
+    const { motivosDeUsoDoUsuario, RECUSA_USUARIO_USADO } = await import("./exclusao-usuario");
+
+    const atual = await queryOne<{ login: string; profileId: string; perfilBaseId: string }>(
+      `SELECT login, profile_id AS profileId,
+              COALESCE(perfil_base_id, profile_id) AS perfilBaseId
+         FROM managed_users WHERE id = @p0`,
+      [data.id],
+    );
+    if (!atual) recusar(404, "Usuário não encontrado.");
+    if (data.id === sessao.userId) recusar(409, "Você não pode excluir o próprio usuário.");
+    if (atual.login === LOGIN_EMERGENCIA)
+      recusar(409, `O usuário "${LOGIN_EMERGENCIA}" é a entrada de emergência e não é excluído.`);
+    // Mesma barreira da alteração: ninguém mexe em quem está acima dele.
+    await exigirGestaoDoUsuario(sessao, [atual.profileId, atual.perfilBaseId]);
+
+    await comHistorico(historicoUsuario(sessao, data.id), async (tx) => {
+      // As guardas de sempre, como se fosse uma inativação: o último
+      // administrador ativo não some.
+      await exigirRegrasDoUsuario(
+        tx,
+        sessao,
+        {
+          id: data.id,
+          ativo: false,
+          perfilId: atual.profileId,
+          perfilDoCadastro: atual.perfilBaseId,
+        },
+        { perfilId: atual.profileId, perfilBaseId: atual.perfilBaseId },
+      );
+      // `comHistorico` já fotografou a linha com UPDLOCK: uma entrada que
+      // chegue agora espera esta transação, e a conferência abaixo é a final.
+      const motivos = await motivosDeUsoDoUsuario(tx, data.id, atual.login);
+      if (motivos.length) recusar(409, RECUSA_USUARIO_USADO(motivos));
+      // `sessions` e `usuarios_historico_status` saem pela FK (CASCADE).
+      await tx.execute(`DELETE FROM managed_users WHERE id = @p0`, [data.id]);
+    });
+    return { excluido: true };
+  });
 
 /**
  * Troca a senha do PRÓPRIO usuário da sessão.

@@ -102,6 +102,11 @@ export async function criarSessao(userId: string): Promise<void> {
      values (@p0, @p1, dateadd(millisecond, ${DURACAO_MS}, sysdatetimeoffset()))`,
     [hashDoToken(token), userId],
   );
+  // Último acesso (1.4.37): toda entrada passa por aqui — senha e conta da
+  // empresa. É o que diz se o cadastro já foi usado (ver `excluirUsuarioAction`).
+  await execute(`update managed_users set ultimo_login_em = sysdatetimeoffset() where id = @p0`, [
+    userId,
+  ]);
 
   setCookie(COOKIE, token, {
     httpOnly: true,

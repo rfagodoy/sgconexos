@@ -518,6 +518,10 @@ CREATE TABLE managed_users (
   active               BIT            NOT NULL CONSTRAINT df_managed_users_active  DEFAULT 1,
   ad_sync              BIT            NOT NULL CONSTRAINT df_managed_users_adsync  DEFAULT 0,
   must_change_password BIT            NOT NULL CONSTRAINT df_managed_users_mustpwd DEFAULT 0,
+  /* Última entrada, por senha ou pela conta da empresa (1.4.37, migrations/
+     060-usuario-ultimo-acesso.sql). NULL = nunca entrou: só assim o cadastro
+     pode ser excluído. */
+  ultimo_login_em      DATETIMEOFFSET NULL,
   created_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_created DEFAULT SYSDATETIMEOFFSET(),
   updated_at           DATETIMEOFFSET NOT NULL CONSTRAINT df_managed_users_updated DEFAULT SYSDATETIMEOFFSET(),
   CONSTRAINT fk_managed_users_profile FOREIGN KEY (profile_id) REFERENCES access_profiles (id),
