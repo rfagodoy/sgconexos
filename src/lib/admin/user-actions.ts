@@ -845,7 +845,12 @@ export const updateUserAction = createServerFn({ method: "POST" })
         { perfilId: atual.profileId, perfilBaseId: atual.perfilBaseId },
       );
       await tx.execute(`UPDATE managed_users SET ${cols.join(", ")} WHERE id = @p0`, params);
-      if (trocouLogin) await levarPreferenciasParaONovoLogin(tx, atual.login, data.login);
+      if (trocouLogin) {
+        // Na transação, antes do UPDATE: uma carga que comece agora espera
+        // ou é vista aqui (1.4.38).
+        await exigirSemCargaPendente(tx, atual.login);
+        await levarParaONovoLogin(tx, atual.login, data.login);
+      }
       if (motivo) await registrarTrocaDeStatus(tx, data.id, data.active, motivo, sessao);
     });
 
@@ -883,20 +888,24 @@ export const updateUserAction = createServerFn({ method: "POST" })
   });
 
 /**
- * As preferências da pessoa acompanham o login novo (1.4.37).
+ * O que a pessoa POSSUI acompanha o login novo.
  *
- * `user_preferences` é gravada pelo LOGIN (`user_id` = login, `id` =
- * "login:chave"; ver `preferences/actions.ts`). Sem isto, trocar o login
- * deixava para trás as colunas, larguras e visões que a pessoa montou.
+ *   • preferências (1.4.37): `user_preferences` é gravada pelo LOGIN
+ *     (`user_id` = login, `id` = "login:chave"; ver `preferences/actions.ts`).
+ *     Sem isto, trocar o login deixava para trás as colunas, larguras e visões
+ *     que a pessoa montou. Antes de mover, apaga o que tenha sobrado com o
+ *     login novo: ele está livre (`exigirLoginLivre`), então qualquer linha ali
+ *     é de um cadastro que já não existe;
+ *   • visões do sistema que ela criou (1.4.38): `visoes_sistema.criado_por` é
+ *     o login, e é ele que diz quem pode alterá-las (`podeMexer`, em
+ *     `visoes-actions.ts`) e o nome de quem criou na tela. Sem isto, quem não
+ *     é administrador perdia a própria visão.
  *
- * O que fica com o login ANTIGO é rastro, e não muda: Auditoria, cargas,
- * conferências, histórico — guardam quem fez com o nome daquela época.
- *
- * Antes de mover, apaga o que tenha sobrado com o login novo: ele está livre
- * (`exigirLoginLivre`), então qualquer linha ali é de um cadastro que já não
- * existe, e misturá-la às preferências desta pessoa seria pior.
+ * O que fica com o login ANTIGO é rastro, e não muda: Auditoria, cargas já
+ * aplicadas, conferências, histórico, `visoes_sistema.atualizado_por` —
+ * guardam quem fez com o login daquela época.
  */
-async function levarPreferenciasParaONovoLogin(
+async function levarParaONovoLogin(
   tx: ExecutorHistorico,
   loginAntigo: string,
   loginNovo: string,
@@ -908,6 +917,41 @@ async function levarPreferenciasParaONovoLogin(
       WHERE user_id = @p0`,
     [loginAntigo, loginNovo],
   );
+  await tx.execute(`UPDATE visoes_sistema SET criado_por = @p1 WHERE criado_por = @p0`, [
+    loginAntigo,
+    loginNovo,
+  ]);
+}
+
+/**
+ * Login não muda com carga pendente (1.4.38).
+ *
+ * `conexos_import.usuario` é o login de quem enviou a planilha, e só essa
+ * pessoa aplica, retoma, renova ou cancela a carga (`import-actions.ts`,
+ * `import-cancelar.ts`, `import-servidor.ts`). Trocar o login no meio deixava
+ * a carga sem dono: "Esta carga foi enviada por outro usuário". Em vez de
+ * mudar o dono da carga — que também é o autor gravado na Auditoria quando
+ * ela for aplicada —, a troca espera a carga terminar.
+ *
+ * Pendente = qualquer situação que não seja APLICADA: lendo, pronta para
+ * aplicar, com erro de leitura, aplicando, com erro na aplicação, sendo
+ * cancelada ou desfeita. Cancelada e desfeita somem da tabela.
+ */
+async function exigirSemCargaPendente(tx: ExecutorHistorico, login: string): Promise<void> {
+  const [carga] = await tx.query<{ arquivo: string | null; status: string }>(
+    `SELECT TOP (1) arquivo_nome AS arquivo, status
+       FROM conexos_import WITH (UPDLOCK, HOLDLOCK)
+      WHERE usuario = @p0 AND status <> 'APLICADA'
+      ORDER BY criado_em DESC`,
+    [login],
+  );
+  if (carga)
+    recusar(
+      409,
+      `O login não pode ser alterado agora: "${login}" tem uma importação em andamento` +
+        (carga.arquivo ? ` (${carga.arquivo})` : "") +
+        ". Peça para a pessoa aplicar ou cancelar a carga na tela de Conexos e tente de novo.",
+    );
 }
 
 /**

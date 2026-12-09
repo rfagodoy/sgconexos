@@ -136,8 +136,46 @@ try {
     emUso,
   );
 
+  // 1.4.38: com carga pendente o login não muda — só quem enviou a planilha
+  // aplica ou cancela, e a carga ficaria sem dono.
+  const cargaId = `${PREFIXO}carga`;
+  const visaoId = `${PREFIXO}visao`;
+  await execute(
+    `insert into conexos_import (id, status, usuario, usuario_nome, arquivo_nome) values (@p0, 'PRONTA', @p1, 'E2E', 'planilha-e2e.xlsx')`,
+    [cargaId, antigo],
+  );
+  await execute(
+    `insert into visoes_sistema (id, grid_id, nome, config, criado_por) values (@p0, 'e2e-usuarios', 'E2E visão', '{}', @p1)`,
+    [visaoId, antigo],
+  );
+  const comCarga = await recusa(chamar(MOD, "updateUserAction", dados(u1.id, novo, antigo)));
+  diga(
+    /importação em andamento/.test(comCarga) &&
+      comCarga.includes("planilha-e2e.xlsx") &&
+      (await idDe(antigo)) === u1.id,
+    "com importação pendente, a troca de login é recusada com o motivo e nada muda",
+    comCarga,
+  );
+  await execute(`update conexos_import set status = 'APLICADA' where id = @p0`, [cargaId]);
+
   await chamar(MOD, "updateUserAction", dados(u1.id, novo, antigo));
-  diga((await idDe(novo)) === u1.id && !(await idDe(antigo)), "login trocado no cadastro");
+  diga(
+    (await idDe(novo)) === u1.id && !(await idDe(antigo)),
+    "carga aplicada: o login é trocado no cadastro",
+  );
+  const [visao] = await query<{ criado: string }>(
+    `select criado_por as criado from visoes_sistema where id = @p0`,
+    [visaoId],
+  );
+  const [carga] = await query<{ usuario: string }>(
+    `select usuario from conexos_import where id = @p0`,
+    [cargaId],
+  );
+  diga(
+    visao?.criado === novo && carga?.usuario === antigo,
+    "a visão do sistema criada pela pessoa passa para o login novo; a carga aplicada guarda o antigo",
+    JSON.stringify({ visao, carga }),
+  );
   const prefs = await query<{ id: string; user_id: string }>(
     `select id, user_id from user_preferences where user_id in (@p0, @p1)`,
     [antigo, novo],
@@ -342,6 +380,8 @@ try {
   await execute(`delete from user_preferences where user_id like @p0`, [`${PREFIXO}%`]).catch(
     () => {},
   );
+  await execute(`delete from conexos_import where id like @p0`, [`${PREFIXO}%`]).catch(() => {});
+  await execute(`delete from visoes_sistema where id like @p0`, [`${PREFIXO}%`]).catch(() => {});
   await execute(`delete from managed_users where login like @p0`, [`${PREFIXO}%`]).catch(() => {});
   await getPool().then((pool) => pool.close());
 }

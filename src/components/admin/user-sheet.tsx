@@ -946,8 +946,10 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                     login novo e, se estiver no sistema, precisa entrar de novo.
                   </p>
                   <p>
-                    As preferências de tela acompanham o login novo. A Auditoria e o histórico
-                    continuam mostrando o login antigo nos registros já feitos.
+                    As preferências de tela e as visões do sistema criadas pela pessoa acompanham o
+                    login novo. A Auditoria e o histórico continuam mostrando o login antigo nos
+                    registros já feitos. Com uma importação em andamento, a troca é recusada até a
+                    carga ser aplicada ou cancelada.
                   </p>
                   {ssoLigado && (
                     <p className="font-medium text-amber-700 dark:text-amber-400">
