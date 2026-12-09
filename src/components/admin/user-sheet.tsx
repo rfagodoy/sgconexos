@@ -15,7 +15,18 @@ import {
   History,
   UserCheck,
   UserX,
+  Trash2,
 } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetFooter } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -125,7 +136,13 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
   const [confirm, setConfirm] = useState("");
 
   const [saving, setSaving] = useState(false);
-  const [emailStatus, setEmailStatus] = useState<"idle" | "sending" | "sent" | "error">("idle");
+  /**
+   * `criado` (1.4.37): incluído com o login pela conta da empresa ligado —
+   * nenhuma senha é gerada nem enviada.
+   */
+  const [emailStatus, setEmailStatus] = useState<"idle" | "sending" | "sent" | "error" | "criado">(
+    "idle",
+  );
   const [emailError, setEmailError] = useState<string | null>(null);
   const [copiedPass, setCopiedPass] = useState(false);
   const [fallbackPass, setFallbackPass] = useState<string | null>(null);
@@ -133,6 +150,16 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
   /** Motivo da inativação/reativação (1.2.2): pedido quando o status muda. */
   const [motivoStatus, setMotivoStatus] = useState("");
   const [historico, setHistorico] = useState<HistoricoStatusUsuario[] | null>(null);
+  /**
+   * Login pela conta da empresa ligado? (1.4.37) `null` enquanto não se sabe.
+   * Ligado, a inclusão não gera nem envia senha: a pessoa entra pelo provedor
+   * e a senha local não serve (o servidor recusa — ver `loginAction`).
+   */
+  const [ssoLigado, setSsoLigado] = useState<boolean | null>(null);
+  /** O que espera confirmação (1.4.37): a troca de login ou a exclusão. */
+  const [confirmando, setConfirmando] = useState<
+    { tipo: "login"; seguir: () => Promise<void> } | { tipo: "excluir" } | null
+  >(null);
 
   useEffect(() => {
     if (open) {
@@ -152,8 +179,37 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
       setCopiedPass(false);
       setMotivoStatus("");
       setHistorico(null);
+      setConfirmando(null);
     }
   }, [open, user]);
+
+  // O estado do login pela conta da empresa, a cada abertura: muda o que a
+  // inclusão faz e o aviso da troca de login. Sem resposta, vale o fluxo de
+  // senha — o mesmo critério da tela de entrada.
+  useEffect(() => {
+    if (!open) return;
+    let vivo = true;
+    setSsoLigado(null);
+    import("@/lib/admin/sso-actions")
+      .then(({ estadoSsoPublico }) => estadoSsoPublico())
+      .then((estado) => vivo && setSsoLigado(estado.habilitado))
+      .catch(() => vivo && setSsoLigado(false));
+    return () => {
+      vivo = false;
+    };
+  }, [open]);
+
+  /** O login do formulário difere do gravado? */
+  const loginMudou = isEdit && login.trim().toLowerCase() !== user!.login.toLowerCase();
+
+  /**
+   * Troca de login pede confirmação (1.4.37) antes de qualquer gravação que a
+   * leve — "Salvar" e "Gerar nova senha e reenviar" mandam o login também.
+   */
+  function confirmarLoginE(seguir: () => Promise<void>) {
+    if (loginMudou) setConfirmando({ tipo: "login", seguir });
+    else void seguir();
+  }
 
   // O histórico de status do usuário aberto, da troca mais recente para a mais antiga.
   useEffect(() => {
@@ -271,6 +327,15 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
         },
       });
 
+      // Login pela conta da empresa ligado (1.4.37): sem e-mail de boas-vindas
+      // e sem senha — a pessoa entra pelo provedor.
+      if (ssoLigado) {
+        setEmailStatus("criado");
+        onSaved?.();
+        setTimeout(() => onOpenChange(false), 1800);
+        return;
+      }
+
       try {
         aplicarResultadoDoEnvio(await sendWelcomeEmail({ data: { userId: criado.id } }));
       } catch (emailErr) {
@@ -292,8 +357,12 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     }
   }
 
-  async function handleSave() {
+  function handleSave() {
     if (!validate()) return;
+    confirmarLoginE(salvar);
+  }
+
+  async function salvar() {
     setSaving(true);
     const { updateUserAction } = await import("@/lib/admin/user-actions");
     try {
@@ -320,8 +389,12 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     }
   }
 
-  async function handleResend() {
+  function handleResend() {
     if (!validate(false)) return;
+    confirmarLoginE(reenviar);
+  }
+
+  async function reenviar() {
     setSaving(true);
     setEmailStatus("sending");
     setFallbackPass(null);
@@ -344,6 +417,22 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
     } catch (err) {
       setEmailStatus("idle");
       setErrors({ geral: err instanceof Error ? err.message : "Falha ao gerar a nova senha." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function excluir() {
+    setSaving(true);
+    const { excluirUsuarioAction } = await import("@/lib/admin/user-actions");
+    try {
+      await excluirUsuarioAction({ data: { id: user!.id } });
+      onSaved?.();
+      onOpenChange(false);
+    } catch (err) {
+      // A recusa do servidor diz o motivo: já entrou, tem registros, é o
+      // próprio usuário, o último administrador.
+      setErrors({ geral: err instanceof Error ? err.message : "Não foi possível excluir." });
     } finally {
       setSaving(false);
     }
@@ -412,7 +501,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
                   placeholder="maria.silva"
                   value={login}
                   onChange={(evento) => setLogin(evento.target.value.toLowerCase())}
-                  disabled={saving || isEdit}
+                  disabled={saving}
                   className={errors.login ? "border-destructive" : ""}
                 />
                 <FieldError msg={errors.login} />
@@ -678,6 +767,22 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
             </div>
           )}
 
+          {emailStatus === "criado" && (
+            <div className="flex items-center gap-3 rounded-lg border border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30 px-4 py-3">
+              <div className="rounded-full bg-green-100 dark:bg-green-900 p-1.5">
+                <Check className="h-4 w-4 text-green-600 dark:text-green-400" />
+              </div>
+              <div>
+                <p className="text-sm font-medium text-green-800 dark:text-green-300">
+                  Usuário criado!
+                </p>
+                <p className="text-xs text-green-700 dark:text-green-400">
+                  A entrada é pela conta da empresa. Nenhuma senha foi enviada.
+                </p>
+              </div>
+            </div>
+          )}
+
           {emailStatus === "error" && fallbackPass && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-4 py-3 space-y-2">
               <p className="text-sm font-medium text-amber-800 dark:text-amber-300">
@@ -710,7 +815,7 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
             </div>
           )}
 
-          {!isEdit && emailStatus === "idle" && (
+          {!isEdit && emailStatus === "idle" && ssoLigado === false && (
             <div className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
               <Send className="h-3.5 w-3.5 mt-0.5 shrink-0" />
               <span>
@@ -720,12 +825,15 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
             </div>
           )}
 
-          {!isEdit && emailStatus === "idle" && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+          {!isEdit && emailStatus === "idle" && ssoLigado === true && (
+            <div
+              data-aviso="entrada-pela-empresa"
+              className="flex items-start gap-2.5 rounded-lg border border-dashed bg-muted/20 px-4 py-3 text-xs text-muted-foreground"
+            >
               <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
               <span>
-                Integração com Active Directory em planejamento. Quando ativada, os dados do usuário
-                serão sincronizados automaticamente a cada login.
+                A entrada é pela conta da empresa: o login precisa ser o usuário dessa conta.
+                Nenhuma senha é gerada nem enviada.
               </span>
             </div>
           )}
@@ -764,6 +872,18 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
             </Button>
           )}
 
+          {isEdit && (
+            <Button
+              variant="ghost"
+              data-acao="excluir-usuario"
+              onClick={() => setConfirmando({ tipo: "excluir" })}
+              disabled={saving}
+              className="w-full justify-center gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Excluir usuário
+            </Button>
+          )}
+
           <div className="flex w-full flex-row gap-2">
             <Button
               variant="outline"
@@ -778,15 +898,22 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
               <Button
                 className="flex-1"
                 onClick={handleCreate}
-                disabled={saving || emailStatus === "sent"}
+                disabled={
+                  saving || ssoLigado === null || emailStatus === "sent" || emailStatus === "criado"
+                }
               >
                 {emailStatus === "sending" ? (
                   <>
-                    <Send className="mr-2 h-4 w-4 animate-pulse" /> Enviando…
+                    <Send className="mr-2 h-4 w-4 animate-pulse" />{" "}
+                    {ssoLigado ? "Criando…" : "Enviando…"}
                   </>
-                ) : emailStatus === "sent" ? (
+                ) : emailStatus === "sent" || emailStatus === "criado" ? (
                   <>
                     <Check className="mr-2 h-4 w-4" /> Criado!
+                  </>
+                ) : ssoLigado ? (
+                  <>
+                    <UserCheck className="mr-2 h-4 w-4" /> Criar usuário
                   </>
                 ) : (
                   <>
@@ -804,6 +931,71 @@ export function UserSheet({ open, onOpenChange, user, profiles, onSaved }: Props
           </div>
         </SheetFooter>
       </SheetContent>
+
+      {/* Confirmações (1.4.37): troca de login e exclusão. */}
+      <AlertDialog open={!!confirmando} onOpenChange={(aberto) => !aberto && setConfirmando(null)}>
+        <AlertDialogContent>
+          {confirmando?.tipo === "login" ? (
+            <AlertDialogHeader>
+              <AlertDialogTitle>Alterar o login?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2">
+                  <p>
+                    O login passa de <strong>{user?.login}</strong> para{" "}
+                    <strong>{login.trim().toLowerCase()}</strong>. A pessoa passa a entrar com o
+                    login novo e, se estiver no sistema, precisa entrar de novo.
+                  </p>
+                  <p>
+                    As preferências de tela acompanham o login novo. A Auditoria e o histórico
+                    continuam mostrando o login antigo nos registros já feitos.
+                  </p>
+                  {ssoLigado && (
+                    <p className="font-medium text-amber-700 dark:text-amber-400">
+                      A entrada é pela conta da empresa: o login novo precisa ser igual ao usuário
+                      dessa conta, senão a pessoa não consegue entrar.
+                    </p>
+                  )}
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          ) : (
+            <AlertDialogHeader>
+              <AlertDialogTitle>Excluir o usuário?</AlertDialogTitle>
+              <AlertDialogDescription asChild>
+                <div className="space-y-2">
+                  <p>
+                    O cadastro de <strong>{user?.name}</strong> ({user?.login}) será removido. A
+                    exclusão fica registrada no histórico de alterações.
+                  </p>
+                  <p>
+                    Só é possível excluir quem nunca entrou no sistema e não tem registros. Se o
+                    usuário já foi utilizado, a exclusão é recusada com o motivo — nesse caso,
+                    inative-o.
+                  </p>
+                </div>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const pedido = confirmando;
+                setConfirmando(null);
+                if (pedido?.tipo === "login") void pedido.seguir();
+                else if (pedido?.tipo === "excluir") void excluir();
+              }}
+              className={
+                confirmando?.tipo === "excluir"
+                  ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  : undefined
+              }
+            >
+              {confirmando?.tipo === "excluir" ? "Excluir" : "Alterar o login"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
   );
 }

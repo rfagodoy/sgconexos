@@ -222,6 +222,9 @@ try {
   );
   diga(/motivo da inativa/i.test(nasceInativo), "criar já inativo pede o motivo", nasceInativo);
 
+  // 1.4.37: a exclusão voltou como `excluirUsuarioAction`, só para quem nunca
+  // foi usado (ver verificar-usuarios-e2e.ts). A ação antiga, que excluía sem
+  // condição, continua sem existir.
   const excluir = await recusa(chamar(MOD_USUARIOS, "deleteUserAction", { id: criado.id }));
   const [{ n }] = await query<{ n: number }>(
     `select count(*) as n from managed_users where login = @p0`,
@@ -229,11 +232,13 @@ try {
   );
   diga(
     n === 1 && excluir !== "",
-    "não existe mais a ação de excluir usuário",
+    "a ação antiga de excluir sem condição (deleteUserAction) não existe",
     excluir || String(n),
   );
 
-  // Pela TELA: sem botão de excluir; o switch pede o motivo e mostra o histórico.
+  // Pela TELA: sem botão de excluir NA LISTA (a exclusão de quem nunca foi
+  // usado fica dentro do cadastro, 1.4.37); o switch pede o motivo e mostra o
+  // histórico.
   await page.reload({ waitUntil: "load" });
   await page.waitForTimeout(5000);
   await page.getByRole("tab", { name: "Usuários" }).click();
