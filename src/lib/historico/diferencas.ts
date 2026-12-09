@@ -53,6 +53,8 @@ const CAMPOS_TECNICOS = new Set([
   "criadoEm",
   "updatedAt",
   "createdAt",
+  // 1.4.37: gravado a cada entrada, fora de qualquer edição do cadastro.
+  "ultimo_login_em",
 ]);
 
 /** O valor como o histórico guarda: texto, número, sim/não ou vazio. */

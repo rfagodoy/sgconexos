@@ -439,6 +439,7 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
     const { concluir, lerSsoConfig } = await import("@/lib/auth/sso-servidor");
     const { queryOne } = await import("@/db/client");
     const { comHistorico } = await import("@/lib/historico/registrar");
+    const { gravarEntradaSso } = await import("./entrada-sso");
 
     const { identidade, destino } = await comFalhaDoSsoTratada("Login pela conta da empresa", () =>
       concluir(data.url),
@@ -563,20 +564,9 @@ export const concluirLoginSso = createServerFn({ method: "POST" })
               login: identidade.login,
             });
         }
-        // `perfil_base_id` só é preenchido quando está NULL, com o perfil que
-        // estava em vigor ANTES deste UPDATE (o SQL Server lê os valores
-        // antigos do lado direito). Nunca é trocado aqui.
-        return executor.execute(
-          `UPDATE managed_users
-              SET ad_sync = 1,
-                  perfil_base_id = COALESCE(perfil_base_id, profile_id),
-                  profile_id = @p1,
-                  name = CASE WHEN @p2 <> '' THEN @p2 ELSE name END,
-                  email = CASE WHEN @p3 <> '' THEN @p3 ELSE email END,
-                  updated_at = @p4
-            WHERE id = @p0`,
-          [usuario.id, perfilFinal, nome, email, new Date()],
-        );
+        // `ad_sync`, perfil, nome, e-mail e — desde a 1.4.37 — o fim da troca
+        // de senha obrigatória: ver `entrada-sso.ts`.
+        return gravarEntradaSso(executor, { id: usuario.id, perfilId: perfilFinal, nome, email });
       },
     );
 
